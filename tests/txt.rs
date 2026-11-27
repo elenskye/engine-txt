@@ -10,6 +10,10 @@ fn read(s: &Sample) -> Result<engine_txt::Document, engine_txt::Error> {
 #[test]
 fn every_sample_reads_as_expected() {
     for s in samples::generate() {
+        // EPUB 的样本在 `epub.rs` 里核对
+        if engine_txt::detect(Some(s.name), &s.bytes) == Ok(Format::Epub) {
+            continue;
+        }
         let got = read(&s);
         if let Some(kind) = s.expect.error {
             let err = got.expect_err(s.name);
@@ -56,7 +60,7 @@ fn every_sample_reads_as_expected() {
                 assert_eq!(doc.units.len(), 3);
                 assert_eq!(doc.units[1].loc, Loc::Lines { first: 2, last: 2 });
             }
-            // 别处的 RTF、EPUB（v0.3）
+            // 别处的 RTF
             _ => assert_eq!(got.expect_err(s.name).kind(), "unsupported", "{}", s.name),
         }
     }

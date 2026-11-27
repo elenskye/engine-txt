@@ -95,6 +95,10 @@ pub struct Meta {
     pub bytes: u64,
     /// 行数（统一换行后；文末的换行不另算一行）。EPUB 是 0。
     pub lines: u32,
+    /// Markdown 正文里的 `#标签`（照 Pomelo 的规则，代码里的不算），去重、按出现顺序。
+    pub tags: Vec<String>,
+    /// 读的时候跳过或没对上的东西（EPUB：读不到的正文、指向找不到的文件的页码），一条一句中文。
+    pub warnings: Vec<String>,
 }
 
 /// 编码和它是怎么认出来的。
@@ -175,7 +179,7 @@ pub struct Field {
     pub value: String,
 }
 
-/// EPUB 的页码从哪来（v0.3）。
+/// EPUB 的页码从哪来（`docs/design.md` §3.3 第 4 步的顺序）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -214,6 +218,10 @@ pub struct Unit {
     pub ids: Vec<Anchor>,
     /// EPUB 的注释引用（标记不进 `text`）。
     pub noterefs: Vec<NoteRef>,
+    /// Markdown 里的链接：柚子链接、嵌入、普通链接、图片和附件。
+    pub links: Vec<Link>,
+    /// EPUB 的 HTML 线索（App 判断正文、旁注、注释用）；别的格式是 `None`。
+    pub html: Option<HtmlHints>,
 }
 
 impl Unit {
@@ -227,6 +235,8 @@ impl Unit {
             breaks: vec![],
             ids: vec![],
             noterefs: vec![],
+            links: vec![],
+            html: None,
         }
     }
 
@@ -247,12 +257,55 @@ impl Unit {
 #[non_exhaustive]
 pub enum UnitKind {
     Paragraph,
-    Heading { level: u8 },
+    Heading {
+        level: u8,
+    },
     Code,
     Table,
     ListItem,
     Quote,
     Cue,
+    /// 提示框：Markdown 的 `> [!NOTE]` 等五种。
+    Callout {
+        callout: CalloutKind,
+    },
+}
+
+/// 提示框的种类（GFM 和 Bear 的五种）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CalloutKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl CalloutKind {
+    /// 原文的写法：`NOTE`、`TIP`……（不分大小写）。
+    pub fn parse(s: &str) -> Option<CalloutKind> {
+        Some(match s.to_ascii_uppercase().as_str() {
+            "NOTE" => CalloutKind::Note,
+            "TIP" => CalloutKind::Tip,
+            "IMPORTANT" => CalloutKind::Important,
+            "WARNING" => CalloutKind::Warning,
+            "CAUTION" => CalloutKind::Caution,
+            _ => return None,
+        })
+    }
+
+    /// 给人看的名字。
+    pub fn label(self) -> &'static str {
+        match self {
+            CalloutKind::Note => "注意",
+            CalloutKind::Tip => "提示",
+            CalloutKind::Important => "重要",
+            CalloutKind::Warning => "警告",
+            CalloutKind::Caution => "小心",
+        }
+    }
 }
 
 /// 段内分页点：`at` 是 `text` 里的字节位置。
@@ -269,12 +322,52 @@ pub struct Anchor {
     pub at: usize,
 }
 
-/// 注释引用：标记（如「1」「*」）、在 `text` 里的字节位置、指向（文件名#id）。
+/// 注释引用：标记（如「1」「*」）、在 `text` 里的字节位置、指向（压缩包里的文件名#id；没有链接时是空的）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NoteRef {
     pub at: usize,
     pub marker: String,
     pub target: String,
+}
+
+/// 单元里的一个链接（Markdown）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Link {
+    /// 在 `text` 里的字节位置（链接记号的开头）。
+    pub at: usize,
+    pub kind: LinkKind,
+    /// 指向，原样（转义去掉）：柚子链接是 `模块名/名字` 或文章标题，Markdown 链接、图片是地址或相对路径。
+    pub target: String,
+    /// 显示的字：柚子链接 `|` 后面的字（没有就是名字），Markdown 链接的字，图片的说明。
+    pub text: String,
+}
+
+/// 链接的种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LinkKind {
+    /// 柚子链接 / 双链：`[[目标]]`、`[[目标|字]]`。
+    Wiki,
+    /// 嵌入：`![[目标]]`。
+    Embed,
+    /// Markdown 链接：`[字](地址)`、`<地址>`。
+    Link,
+    /// 图片或附件：`![说明](路径)`。
+    Image,
+}
+
+/// EPUB 一块的 HTML 线索（照 Pith concept-engine 的 `Block`）：哪块是正文、旁注、注释、导读由 App 判断。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct HtmlHints {
+    /// 块元素的名字：`p`、`h2`、`blockquote`、`li`、`td`、`table`……；只有分页点、没有字的块是 `#page`。
+    pub tag: String,
+    /// 外层的元素（由外到里，不含自己）。
+    pub ancestors: Vec<String>,
+    /// 自己和外层元素的 `epub:type` / `role`（小写，由外到里）。
+    pub semantics: Vec<String>,
+    /// 整块是粗体或链接（中文书的章名常是这种 `<p>`）。
+    pub emphatic: bool,
 }
 
 #[cfg(test)]

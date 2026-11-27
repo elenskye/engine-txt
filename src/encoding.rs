@@ -94,10 +94,11 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
             return Ok(finish(text, ISO_2022_JP.name(), DetectedBy::Valid, false));
         }
         // 只有 7 位字节、带 `~{` 的可能是 HZ
-        if bytes.is_ascii() && s.contains("~{") {
-            if let Some(text) = hz(bytes, true) {
-                return Ok(finish(text, HZ, DetectedBy::Pattern, false));
-            }
+        if bytes.is_ascii()
+            && s.contains("~{")
+            && let Some(text) = hz(bytes, true)
+        {
+            return Ok(finish(text, HZ, DetectedBy::Pattern, false));
         }
         return Ok(finish(
             s.to_string(),
@@ -297,7 +298,9 @@ impl Utf16Score {
 
 fn utf16_score(head: &[u8], le: bool) -> Utf16Score {
     let units: Vec<u16> = head
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if le {
                 u16::from_le_bytes([c[0], c[1]])

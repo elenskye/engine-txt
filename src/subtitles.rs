@@ -184,50 +184,50 @@ fn clean(s: &str) -> String {
     while i < chars.len() {
         let c = chars[i];
         // ASS 的 `{\an8}`、`{\i1}`
-        if c == '{' && chars.get(i + 1) == Some(&'\\') {
-            if let Some(close) = chars[i..].iter().position(|c| *c == '}') {
-                i += close + 1;
-                continue;
-            }
+        if c == '{'
+            && chars.get(i + 1) == Some(&'\\')
+            && let Some(close) = chars[i..].iter().position(|c| *c == '}')
+        {
+            i += close + 1;
+            continue;
         }
         // `<i>`、`</i>`、`<c.yellow>`、`<v 说话人>`、`<00:01.000>`、`<font color=…>`
         if c == '<'
             && chars
                 .get(i + 1)
                 .is_some_and(|n| n.is_ascii_alphanumeric() || *n == '/')
+            && let Some(close) = chars[i..].iter().position(|c| *c == '>')
         {
-            if let Some(close) = chars[i..].iter().position(|c| *c == '>') {
-                let tag: String = chars[i + 1..i + close].iter().collect();
-                let name = tag
-                    .trim_start_matches('/')
-                    .split(|c: char| c == '.' || c.is_whitespace())
-                    .next()
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if name == "rt" {
-                    skip_rt = !tag.starts_with('/');
-                } else if name == "v" && !tag.starts_with('/') {
-                    let speaker = tag
-                        .split_once(char::is_whitespace)
-                        .map(|(_, s)| s.trim())
-                        .unwrap_or("");
-                    if !speaker.is_empty() {
-                        out.push_str(speaker);
-                        out.push('：');
-                    }
+            let tag: String = chars[i + 1..i + close].iter().collect();
+            let name = tag
+                .trim_start_matches('/')
+                .split(|c: char| c == '.' || c.is_whitespace())
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if name == "rt" {
+                skip_rt = !tag.starts_with('/');
+            } else if name == "v" && !tag.starts_with('/') {
+                let speaker = tag
+                    .split_once(char::is_whitespace)
+                    .map(|(_, s)| s.trim())
+                    .unwrap_or("");
+                if !speaker.is_empty() {
+                    out.push_str(speaker);
+                    out.push('：');
                 }
-                i += close + 1;
-                continue;
             }
+            i += close + 1;
+            continue;
         }
-        if c == '&' {
-            if let Some((ch, len)) = entity(&chars[i..]) {
-                if !skip_rt {
-                    out.extend(ch);
-                }
-                i += len;
-                continue;
+        if c == '&'
+            && let Some((ch, len)) = entity(&chars[i..])
+        {
+            if !skip_rt {
+                out.extend(ch);
             }
+            i += len;
+            continue;
         }
         if !skip_rt {
             out.push(c);

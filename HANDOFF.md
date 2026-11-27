@@ -1,17 +1,16 @@
 # HANDOFF
 
-更新：2026-11-27 · v0.2.0 发版（tag `v0.2.0`）· 本机 Claude Code（站主让本机 Claude 直接做完 Phase 1–6，不经 Codex）
-
-> 准则更新（2026-11-27）：`CLAUDE.md`「二」末尾加了「改用到的引擎」（总仓库 `docs/decisions/0009`）。用到别的引擎就能直接改它、照它的规矩提交和打 tag，动之前读它的 `CLAUDE.md`；改它已有的接口先问站主。
+更新：2026-11-28 · v0.3.0 Phase 1 · 本机 Claude Code（站主让 Phase 1、2 一起做，做完 Phase 2 再停）
 
 ## 现在在哪
 
-v0.2.0 已发版（tag `v0.2.0`，站主已推）。**这一轮：写了 v0.3.0 的计划，没动代码。**
+v0.3.0 Phase 1（类型与样本）做完，接着做 Phase 2（EPUB 读取）。Phase 2 做完会重写这一份。
 
-- 站主用提问定了 v0.3.0（`docs/decisions/0006`）：本机 Claude 直接做；EPUB 加 `pages`（纸书页码）范围；EPUB 单元带 HTML 线索、角色判断留在 App；Markdown 以 Pomelo 见字如面的写法为基准；标签和链接单独交出来（`meta.tags`、`Unit.links`）；站主给自己的笔记和 EPUB，不用脱敏。
-- 读了 Pith concept-engine（`epub.rs` 857 行、`markup.rs` 504 行、`fixture.rs`、`tests/real_books.rs`）和 Pomelo 见字如面的写法（`modules/tags.rs`、`modules/links.rs`、`modules/articles/export.rs`、`src/modules/articles/bear.ts`），都只读。pulldown-cmark 0.13 已经认双链、公式、GFM 提示框，要自己做的只有 `==高亮==` 和色块、`:pm-图标:`、标签。
-- `ROADMAP.md`「v0.3.0」：六期（类型与样本 → EPUB 读取 → 和 Pith 逐字对照 → EPUB 的读和找 → Pomelo 的 Markdown 写法 → 真实文件与收尾），每期做完停下等「进入下一期」；「站主给的资料」一表；用户验收清单的 v0.3.0 一条。
-- `docs/design.md`：§2 加了 v0.3.0 要加的接口（草案）、§3.3 EPUB 重写、新 §3.7 Pomelo 的 Markdown 写法、§1 和 §8 补了几条。
+- 版本 0.3.0；`rust-version` 1.85 → 1.88（`zip` 9 要 1.88；顺手按新 clippy 收了几处 `if` 和 `chunks_exact`）。
+- 新类型（设计稿 §2 定稿）：`Unit.links`、`Unit.html`、`Meta.tags`、`Meta.warnings`、`Span::Pages`、`UnitKind::Callout { callout }`、`CalloutKind`、`Link`、`LinkKind`、`HtmlHints`。
+- `src/markup.rs` 从 Pith 原样搬来（只排了版），带它的 3 个测试；Phase 2 接上前标 `allow(dead_code)`。
+- 样本：`src/samples/epub.rs`（照 Pith `fixture.rs` 的三份 + 8 份小书）、`pomelo-note.md`；`samples/wealth/` 是从 Pith 复制的文字。
+- 站主给的资料已拷进 `local/`：`local/md/pomelo/`（96 篇见字如面导出）、`local/epub/`（7 本 + 一本 Apple Books 存成文件夹的《全球通史》+ Pith 的两本《国富论》；桌面上那两本《国富论》和 Pith 的逐字节一样，没另存）。
 
 ## 测试
 

@@ -10,4 +10,4 @@
 | `serde` | `^1.0.229` | MIT OR Apache-2.0 | 位置、单元、元数据序列化成 JSON（find 的命中、工具结果） | [crate](https://crates.io/crates/serde) |
 | `serde_json` | `^1.0.154` | MIT OR Apache-2.0 | 工具的参数和结果（JSON） | [crate](https://crates.io/crates/serde_json) |
 | `pulldown-cmark` | `^0.13.6`（不开默认 feature） | MIT | Markdown 解析（带原文偏移） | [crate](https://crates.io/crates/pulldown-cmark) |
-| `zip` | 计划（v0.3） | MIT | 读 EPUB 压缩包 | [crate](https://crates.io/crates/zip) |
+| `zip` | `^9.4.1`（不开默认 feature，只开 `deflate-flate2-zlib-rs`；锁在 9.7.3） | MIT | 读 EPUB 压缩包（只读、deflate）；生成样本时拼 EPUB。和 Pith concept-engine 用的同一个大版本（Pith 锁在 9.4.1）；9.x 要 Rust 1.88，本仓库 `rust-version` 从 v0.3.0 起是 1.88 | [crate](https://crates.io/crates/zip) |

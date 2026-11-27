@@ -97,19 +97,27 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - **find**（v0.2 Phase 5，`src/find.rs`）：`engine_txt::find(&doc, &query, span, &cancel) -> Found<Loc>`，问法和答法是 engine-core 的（`Query`、`Found`、`Hit`、`Match` 从本引擎根上再导出）；范围用 `Document::select` 挑单元，按行的两头只看范围里的行。
 - **工具包**（v0.2 Phase 5，`src/tools.rs`）：`engine_txt::tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-txt.rs`。
 - 公开的枚举都标 `#[non_exhaustive]`，以后加格式、加种类不算破坏接口。
-- **v0.3.0 要加的**（草案，Phase 1 定稿，`decisions/0006`）：
+- **v0.3.0 加的**（Phase 1 定稿，`decisions/0006`；都是加，不改已有的）：
 
   ```rust
   pub struct Unit { /* 原有的 */ pub links: Vec<Link>, pub html: Option<HtmlHints> }
-  pub struct Link { pub at: usize, pub kind: LinkKind, pub target: String, pub text: String }  // at：在 text 里的字节位置
-  pub enum LinkKind { Wiki, Embed, Link, Image }          // [[目标]] / [[目标|字]]、![[…]]、[字](地址)、![](图片或附件)
-  pub struct HtmlHints { pub tag: String, pub ancestors: Vec<String>, pub semantics: Vec<String>, pub emphatic: bool }  // EPUB 才有
-  pub struct Meta { /* 原有的 */ pub tags: Vec<String>, pub warnings: Vec<String> }   // tags：Markdown 正文里的 #标签；warnings：EPUB 读的时候跳过的东西
-  pub enum Span { /* 原有的 */ Pages { first: String, last: String } }             // 纸书页码，按页码表的顺序
-  pub enum UnitKind { /* 原有的 */ Callout { kind: CalloutKind } }                 // > [!NOTE] 等五种
+  pub struct Link { pub at: usize, pub kind: LinkKind, pub target: String, pub text: String }
+  //   at：链接记号在 text 里的字节位置；target：原样（转义去掉），柚子链接是「模块名/名字」或文章标题，图片、附件是相对路径；
+  //   text：显示的字（柚子链接 | 后面的字，没有就是名字；Markdown 链接的字；图片的说明）
+  pub enum LinkKind { Wiki, Embed, Link, Image }             // [[目标]] / [[目标|字]]、![[…]]、[字](地址)、![说明](路径)
+  pub struct HtmlHints { pub tag: String, pub ancestors: Vec<String>, pub semantics: Vec<String>, pub emphatic: bool }
+  //   EPUB 才有，照 Pith 的 Block：块元素名（只剩分页点的块是 "#page"）、外层元素（由外到里）、epub:type / role（小写）、整块粗体或链接
+  pub struct Meta { /* 原有的 */ pub tags: Vec<String>, pub warnings: Vec<String> }
+  //   tags：Markdown 正文里的 #标签（照 Pomelo tags.rs）；warnings：EPUB 读的时候跳过、没对上的，一条一句中文
+  pub enum Span { /* 原有的 */ Pages { first: String, last: Option<String> } }
+  //   Span::pages("110-115" / "iv-x" / "110" / "110-")；last 是 None 读到最后；序列化成 {"pages": "110-115"}
+  pub enum UnitKind { /* 原有的 */ Callout { callout: CalloutKind } }   // JSON：{"kind":"callout","callout":"note"}
+  pub enum CalloutKind { Note, Tip, Important, Warning, Caution }      // CalloutKind::parse("NOTE")、label() →「注意」
   ```
 
-  都是加，不改已有的；`Unit`、`Meta` 加字段对 App 只是多了可读的东西。
+  - `NoteRef.target` 照旧是字符串：`文件#id`（压缩包里的完整路径），没有链接时是空的。
+  - `Span::Pages` 在非 EPUB 上报 `bad_range`（「只有 EPUB 有纸书页码」），书里没有页码表也报 `bad_range`；按页挑单元在 Phase 4 做。
+  - `rust-version` 从 1.85 升到 1.88：`zip` 9.x 要 1.88，从 Pith 搬来的代码用了 let 链和 `as_chunks`。
 
 ## 3. 各格式的细节
 
@@ -233,7 +241,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 ## 6. 样本和真实文件
 
-- **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB 3 / EPUB 2（v0.3，照 Pith `fixture.rs` 现拼，加页码表、注释、字体混淆、加密正文各一份）。
+- **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）和见字如面的写法（`pomelo-note.md`，§3.7 表里的每一样，`Expect.tags`、`Expect.links` 写着该认出的标签和链接）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB（v0.3 Phase 1，`src/samples/epub.rs`）：照 Pith `fixture.rs` 现拼的三份（英文 EPUB 3 带 page-list、英文 EPUB 2 带 `page-map.xml` 和 calibre 拆分的文件、中文 EPUB 2 带导读旁注注释；文字在 `samples/wealth/`），加 `ncx-pagelist.epub`（ncx 的 pageList、指到文件开头的页、指到找不到的文件的页、只有图的封面、`linear="no"`、两位作者）、`anchors.epub`（EPUB 3 没有页码表，正文里的 `page_iv`、`page1`、`page-2`；标题、列表、引用、代码、数据表格、脚注、两种 noteref、不算注释的上标）、`font-obfuscation.epub`（IDPF、Adobe 两种字体混淆，照读）、`encrypted.epub`（AES 加密正文 + `rights.xml`，报 `drm`）、`broken.epub`（截断）、`no-container.epub`、`empty-spine.epub`（报 `damaged`）、`sniff-epub`（没扩展名）；`Expect.page_source` 写着页码该从哪来。
 - **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过；来源和许可证见 `local/SOURCES.md`，v0.2 Phase 6 站主让本机 Claude 从网上找公开材料）：`txt/chardet/` chardet 测试集的 26 份真实编码样本；`txt/novels/` 两版《红楼梦》（Gutenberg 的繁体版、网上的简体网文排版版，都是公有领域）和本机转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本；`subtitles/` Blender 开放电影《Sintel》《Tears of Steel》的社区字幕（GBK、UTF-16、UTF-8 带不带 BOM，CC BY）和 web-platform-tests 的 WebVTT；`rtf/` LibreOffice、pandoc 的 RTF 测试文件；`md/` Vue 中文文档、Rust 中文书、Rust 博客（TOML front matter）、CommonMark 的 README（Setext 标题）。`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；随机截 300 段原文去找（模型照着打的写法，含简体找繁体）都在原处整句找到；字幕的时间行全认出来；顺着 `next` 每份都读得到底。
 - 批量核对：`examples/probe`（或命令行 `engine-txt call txt_info`）把 `local/` 下每份文件读一遍，打印格式、编码、单元数、目录项数、页码来源，人看一遍。
 

@@ -18,6 +18,9 @@ mod error;
 mod find;
 mod loc;
 mod markdown;
+// v0.3.0 Phase 2 接上 EPUB 之前还没人用。
+#[allow(dead_code)]
+mod markup;
 mod read;
 mod rtf;
 mod subtitles;
@@ -43,8 +46,9 @@ pub use find::find;
 pub use loc::{Loc, timestamp};
 pub use read::{Excerpt, READ_CHARS, READ_CHARS_MAX, Span};
 pub use types::{
-    Anchor, DEFAULT_MAX_BYTES, DetectedBy, Document, Encoding, Field, Format, FrontMatter, Meta,
-    Newline, NoteRef, Options, OutlineItem, PageBreak, PageSource, Unit, UnitKind,
+    Anchor, CalloutKind, DEFAULT_MAX_BYTES, DetectedBy, Document, Encoding, Field, Format,
+    FrontMatter, HtmlHints, Link, LinkKind, Meta, Newline, NoteRef, Options, OutlineItem,
+    PageBreak, PageSource, Unit, UnitKind,
 };
 
 /// 引擎版本，和 `Cargo.toml` 一致。
@@ -89,7 +93,7 @@ mod tests {
 
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(VERSION, "0.2.0");
+        assert_eq!(VERSION, "0.3.0");
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub enum Span {
     Time { start_ms: u64, end_ms: u64 },
     /// 从第 `line` 行的第 `column` 个字（从 1 起）读到第 `last` 行。一行太长、上次读到它中间时，`next` 交这个。
     Column { line: u32, column: u32, last: u32 },
+    /// 纸书页码（含），按页码表的顺序：`first` 到 `last`，`last` 是 `None` 就读到最后。EPUB。
+    Pages { first: String, last: Option<String> },
 }
 
 impl Span {
@@ -64,6 +66,33 @@ impl Span {
         Ok(Span::Time { start_ms, end_ms })
     }
 
+    /// `"110-115"`、`"iv-x"`、`"110"`、`"110-"`（读到最后）。页码照页码表里的写法，不分大小写。
+    pub fn pages(s: &str) -> Result<Span, Error> {
+        let bad = || {
+            Error::BadRange(format!(
+                "页码「{}」看不懂，写成 110-115 或 iv-x",
+                clip(s.trim())
+            ))
+        };
+        let s = s.trim();
+        let (a, b) = match s.split_once(['-', '–', '—', '~', '～']) {
+            Some((a, b)) => (a.trim(), Some(b.trim())),
+            None => (s, None),
+        };
+        if a.is_empty() || a.chars().count() > 16 || b.is_some_and(|b| b.chars().count() > 16) {
+            return Err(bad());
+        }
+        let last = match b {
+            None => Some(a.to_string()),
+            Some("") => None,
+            Some(b) => Some(b.to_string()),
+        };
+        Ok(Span::Pages {
+            first: a.to_string(),
+            last,
+        })
+    }
+
     /// `lines` 加 `column`（`txt_read` 的 `column` 参数）：从第一行的第几个字起。`column` 是 1 或不是按行读时原样交回。
     pub fn from_column(self, column: u32) -> Span {
         match self {
@@ -96,9 +125,26 @@ impl Serialize for Span {
                 m.serialize_entry("lines", &range_text(*line, *last))?;
                 m.serialize_entry("column", column)?;
             }
+            Span::Pages { first, last } => m.serialize_entry(
+                "pages",
+                &match last {
+                    Some(l) if l == first => first.clone(),
+                    Some(l) => format!("{first}-{l}"),
+                    None => format!("{first}-"),
+                },
+            )?,
         }
         m.end()
     }
+}
+
+/// 回显调用方的参数时只留前 20 个字。
+fn clip(s: &str) -> String {
+    let mut out: String = s.chars().take(20).collect();
+    if s.chars().count() > 20 {
+        out.push('…');
+    }
+    out
 }
 
 fn range_text(first: u32, last: u32) -> String {
@@ -219,6 +265,17 @@ impl Document {
                     .map(|s| s..s + units[s..].iter().take_while(|u| hit(u)).count());
                 found(r, format!("第 {first}–{} 条都是空的", (*last).min(max)))
             }
+            Span::Pages { .. } => {
+                if self.format != crate::Format::Epub {
+                    return Err(Error::BadRange(
+                        "只有 EPUB 有纸书页码，用 lines 或 section".into(),
+                    ));
+                }
+                if self.meta.page_source.is_none() {
+                    return Err(Error::BadRange("这本书没有纸书页码，用 section".into()));
+                }
+                Err(Error::Unsupported("按纸书页码读要到 v0.3.0 Phase 4"))
+            }
             Span::Time { start_ms, end_ms } => {
                 self.cue_count()
                     .ok_or_else(|| Error::BadRange("只有字幕能按时间读".into()))?;
@@ -263,10 +320,10 @@ impl Document {
         if let Some(Loc::Section {
             path, paragraph, ..
         }) = self.units.get(range.start).map(|u| &u.loc)
+            && *paragraph > 0
+            && !path.is_empty()
         {
-            if *paragraph > 0 && !path.is_empty() {
-                out.push_str(&format!("〔{}〕\n\n", path.join(" › ")));
-            }
+            out.push_str(&format!("〔{}〕\n\n", path.join(" › ")));
         }
         for i in range.clone() {
             let unit = &self.units[i];
@@ -280,15 +337,17 @@ impl Document {
             } else {
                 0
             };
-            if let Some((line, want)) = start_column {
-                if i == range.start && self.on_line(i, line) && want > column + 1 {
-                    let skip = want - 1 - column;
-                    text = text
-                        .char_indices()
-                        .nth(skip)
-                        .map_or(&text[text.len()..], |(b, _)| &text[b..]);
-                    column += skip;
-                }
+            if let Some((line, want)) = start_column
+                && i == range.start
+                && self.on_line(i, line)
+                && want > column + 1
+            {
+                let skip = want - 1 - column;
+                text = text
+                    .char_indices()
+                    .nth(skip)
+                    .map_or(&text[text.len()..], |(b, _)| &text[b..]);
+                column += skip;
             }
             let n = text.chars().count();
             if chars > 0 && chars + n > max_chars {
@@ -686,6 +745,43 @@ mod tests {
             Span::lines("3-9").unwrap().from_column(1),
             Span::Lines { first: 3, last: 9 }
         );
+        let pages = |s: &str| Span::pages(s).unwrap();
+        assert_eq!(
+            pages("110-115"),
+            Span::Pages {
+                first: "110".into(),
+                last: Some("115".into())
+            }
+        );
+        assert_eq!(
+            pages(" iv – x "),
+            Span::Pages {
+                first: "iv".into(),
+                last: Some("x".into())
+            }
+        );
+        assert_eq!(
+            pages("110"),
+            Span::Pages {
+                first: "110".into(),
+                last: Some("110".into())
+            }
+        );
+        assert_eq!(
+            pages("110-"),
+            Span::Pages {
+                first: "110".into(),
+                last: None
+            }
+        );
+        assert_eq!(Span::pages("-3").unwrap_err().kind(), "bad_range");
+        assert_eq!(Span::pages(" ").unwrap_err().kind(), "bad_range");
+        for (s, json) in [("110-115", "110-115"), ("110", "110"), ("iv-", "iv-")] {
+            assert_eq!(
+                serde_json::to_value(pages(s)).unwrap(),
+                serde_json::json!({ "pages": json })
+            );
+        }
     }
 
     #[test]
