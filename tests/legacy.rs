@@ -300,6 +300,24 @@ fn markdown_sections_match_pomelo() {
     ] {
         files.push((p.into(), std::fs::read_to_string(p).unwrap()));
     }
+    // 设了 ENGINE_TXT_LOCAL 就加上 local/md/ 的公开文档（来源见 local/SOURCES.md）
+    if let Some(dir) =
+        std::env::var_os("ENGINE_TXT_LOCAL").map(|d| std::path::PathBuf::from(d).join("md"))
+    {
+        let mut md: Vec<_> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        md.sort();
+        for p in md {
+            files.push((
+                format!("local/md/{}", p.file_name().unwrap().to_string_lossy()),
+                std::fs::read_to_string(&p).unwrap(),
+            ));
+        }
+    }
     eprintln!(
         "| 文件 | 节数（engine-txt / Pomelo） | 只有 engine-txt 开新节的行 | 只有 Pomelo 开新节的行 |\n| --- | --- | --- | --- |"
     );

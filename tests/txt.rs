@@ -53,7 +53,8 @@ fn every_sample_reads_as_expected() {
                     "{}",
                     s.name
                 );
-                assert_eq!(doc.units[0].loc, Loc::Lines { first: 1, last: 3 });
+                assert_eq!(doc.units.len(), 3);
+                assert_eq!(doc.units[1].loc, Loc::Lines { first: 2, last: 2 });
             }
             // 别处的 RTF、EPUB（v0.3）
             _ => assert_eq!(got.expect_err(s.name).kind(), "unsupported", "{}", s.name),

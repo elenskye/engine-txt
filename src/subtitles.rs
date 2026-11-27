@@ -1,7 +1,7 @@
 //! 字幕 srt、vtt：一条一个单元，位置是第几条 + 起止时间（`docs/design.md` §3.4）。
 //!
-//! 空行分块，每块里找含 `-->` 的时间行；前面的是 cue id（srt 的序号、vtt 的标识），后面的是文字。
-//! 漏了空行、两条挤在一块里的也能拆开。文字去掉样式标记（`<i>`、`<c.xxx>`、`{\an8}`……），
+//! 按行找含 `-->` 的时间行，每个开一条；上面的是 cue id（srt 的序号、vtt 的标识），下面的是文字。
+//! 漏了空行、两条挤在一起的，序号、时间、文字之间都空一行的（真实的 srt 里有）都能拆对。文字去掉样式标记（`<i>`、`<c.xxx>`、`{\an8}`……），
 //! `<v 说话人>` 写成「说话人：」，`<rt>` 注音去掉，常见的 HTML 实体换回字。
 
 use crate::text::line_count;
@@ -13,55 +13,42 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
     opts.cancel.check()?;
     let text = &d.text;
     let vtt = text.trim_start().starts_with("WEBVTT");
-    let mut title = None;
+    let title = vtt
+        .then(|| text.trim_start().lines().next().unwrap_or(""))
+        .map(|l| {
+            l.trim_start_matches("WEBVTT")
+                .trim_start_matches([' ', '\t', '-'])
+                .trim()
+        })
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let cues = cues(&lines, vtt);
     let mut units = vec![];
-    let mut index = 0u32;
-    for (n, block) in blocks(text).into_iter().enumerate() {
-        if n % 1024 == 0 {
+    for (k, cue) in cues.iter().enumerate() {
+        if k % 1024 == 0 {
             opts.cancel.check()?;
         }
-        if vtt && n == 0 && block[0].trim_start().starts_with("WEBVTT") {
-            let rest = block[0]
-                .trim_start()
-                .trim_start_matches("WEBVTT")
-                .trim_start_matches([' ', '\t', '-'])
-                .trim();
-            title = (!rest.is_empty()).then(|| rest.to_string());
+        let body = clean(&cue.lines.join("\n"));
+        if body.is_empty() {
             continue;
         }
-        if vtt
-            && ["NOTE", "STYLE", "REGION"]
-                .iter()
-                .any(|k| keyword(block[0], k))
-        {
-            continue;
+        let loc = Loc::Cue {
+            index: k as u32 + 1,
+            start_ms: cue.start,
+            end_ms: cue.end,
+        };
+        let mut unit = Unit::new(loc, UnitKind::Cue, body);
+        if let Some(id) = cue.id {
+            unit.ids.push(Anchor {
+                id: id.to_string(),
+                at: 0,
+            });
         }
-        for cue in cues(&block) {
-            index += 1;
-            let body = clean(&cue.lines.join("\n"));
-            if body.is_empty() {
-                continue;
-            }
-            let mut unit = Unit::new(
-                Loc::Cue {
-                    index,
-                    start_ms: cue.start,
-                    end_ms: cue.end,
-                },
-                UnitKind::Cue,
-                body,
-            );
-            if let Some(id) = cue.id {
-                unit.ids.push(Anchor {
-                    id: id.to_string(),
-                    at: 0,
-                });
-            }
-            units.push(unit);
-        }
+        units.push(unit);
     }
     // srt 有文字却一条时间行都没有：不是字幕，或者坏了
-    if index == 0 && !vtt && !text.trim().is_empty() {
+    if cues.is_empty() && !vtt && !text.trim().is_empty() {
         return Err(Error::Damaged);
     }
     let meta = Meta {
@@ -80,31 +67,6 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
     })
 }
 
-/// `NOTE`、`STYLE`、`REGION` 后面是空白或行尾才算。
-fn keyword(line: &str, k: &str) -> bool {
-    line.strip_prefix(k)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-}
-
-/// 空行分块。
-fn blocks(text: &str) -> Vec<Vec<&str>> {
-    let mut out = vec![];
-    let mut cur = vec![];
-    for line in text.split('\n') {
-        if line.trim().is_empty() {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
-        } else {
-            cur.push(line);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
 struct Cue<'a> {
     id: Option<&'a str>,
     start: u64,
@@ -112,29 +74,57 @@ struct Cue<'a> {
     lines: Vec<&'a str>,
 }
 
-/// 一块里的字幕条：通常一条，漏了空行的会有几条。
-fn cues<'a>(block: &[&'a str]) -> Vec<Cue<'a>> {
-    let timing: Vec<(usize, (u64, u64))> = block
+/// 按行找字幕条：每个时间行开一条。
+///
+/// - vtt：文字是时间行后面连着的非空行，遇到空行就完（`NOTE`、`STYLE`、`REGION` 块里没有时间行，自然跳过）；
+///   紧挨着时间行上面的一行是 cue id。
+/// - srt：文字是到下一条为止的所有非空行（有的 srt 在序号、时间、文字之间都空一行）；
+///   下一条时间行上面最近的非空行是纯数字的，算下一条的序号。
+fn cues<'a>(lines: &[&'a str], vtt: bool) -> Vec<Cue<'a>> {
+    let timing: Vec<(usize, (u64, u64))> = lines
         .iter()
         .enumerate()
         .filter_map(|(i, l)| timing_line(l).map(|t| (i, t)))
         .collect();
+    let blank = |i: usize| lines[i].trim().is_empty();
+    // 第 j 个时间行的 id 在哪一行（不越过上一个时间行 `after`）
+    let id_line = |j: usize, after: Option<usize>| -> Option<usize> {
+        let floor = after.map_or(0, |a| a + 1);
+        if vtt {
+            (j > floor && !blank(j - 1)).then(|| j - 1)
+        } else {
+            (floor..j)
+                .rev()
+                .find(|&i| !blank(i))
+                .filter(|&i| is_id(lines[i]))
+        }
+    };
     let mut out = vec![];
     for (k, &(i, (start, end))) in timing.iter().enumerate() {
-        // 第一条时间行前面的一行是 id；后面几条的，只有纯数字（srt 序号）才算，别的是上一条的文字
-        let id = (i > 0 && (k == 0 || (timing[k - 1].0 < i - 1 && is_id(block[i - 1]))))
-            .then(|| block[i - 1].trim());
-        let stop = match timing.get(k + 1) {
-            // 下一条的时间行前面是它的 id
-            Some(&(j, _)) if j > i + 1 && is_id(block[j - 1]) => j - 1,
-            Some(&(j, _)) => j,
-            None => block.len(),
+        let prev = k.checked_sub(1).map(|p| timing[p].0);
+        let id = id_line(i, prev).map(|l| lines[l].trim());
+        let next = timing
+            .get(k + 1)
+            .map(|&(j, _)| id_line(j, Some(i)).unwrap_or(j))
+            .unwrap_or(lines.len());
+        let body: Vec<&str> = if vtt {
+            lines[i + 1..next]
+                .iter()
+                .take_while(|l| !l.trim().is_empty())
+                .copied()
+                .collect()
+        } else {
+            lines[i + 1..next]
+                .iter()
+                .filter(|l| !l.trim().is_empty())
+                .copied()
+                .collect()
         };
         out.push(Cue {
-            id: id.filter(|s| !s.is_empty()),
+            id,
             start,
             end,
-            lines: block[i + 1..stop].to_vec(),
+            lines: body,
         });
     }
     out
@@ -339,6 +329,25 @@ mod tests {
         );
         assert_eq!(d.units[1].ids[0].id, "intro");
         assert!(d.units[0].ids.is_empty());
+    }
+
+    #[test]
+    fn srt_with_blank_lines_everywhere() {
+        // 《Tears of Steel》中文字幕的样子：序号、时间、文字之间都空一行，有的条只有空白
+        let d = doc(
+            "00:00:04,000 --> 00:00:06\n\n主张开始启动\n\n\n\n1\n\n00:00:23,000 --> 00:00:24,500\n\n你太无耻了, Thom.\n\n \n\n2\n\n00:00:25,000 --> 00:00:27,000\n\n第二行\n",
+        );
+        let got: Vec<_> = d.units.iter().map(cue).collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, 4000, 6000, "主张开始启动"),
+                (2, 23000, 24500, "你太无耻了, Thom."),
+                (3, 25000, 27000, "第二行")
+            ]
+        );
+        assert!(d.units[0].ids.is_empty());
+        assert_eq!(d.units[2].ids[0].id, "2");
     }
 
     #[test]

@@ -71,6 +71,21 @@ pub(crate) fn paragraphs(text: &str, cancel: &Cancel) -> Result<Vec<Unit>, Error
     Ok(units)
 }
 
+/// 一行一段（RTF 转出来的文字：每个段落一行，段之间不空行）。空行跳过，超长的行照样切。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn lines_as_paragraphs(text: &str, cancel: &Cancel) -> Result<Vec<Unit>, Error> {
+    let mut units = vec![];
+    for (i, line) in text.split('\n').enumerate() {
+        if i % 1024 == 0 {
+            cancel.check()?;
+        }
+        if !blank(line) {
+            push_block(&mut units, line, i as u32 + 1);
+        }
+    }
+    Ok(units)
+}
+
 fn unit(text: &str, first: u32) -> Unit {
     let last = first + text.bytes().filter(|b| *b == b'\n').count() as u32;
     Unit::new(Loc::Lines { first, last }, UnitKind::Paragraph, text)
@@ -87,17 +102,26 @@ fn indented(line: &str) -> bool {
     (spaces >= 2 || line.starts_with('\t')) && rest.chars().next().is_some_and(|c| !c.is_ascii())
 }
 
-/// 一个空行分出来的块：里面有两行以上段首缩进的（没有空行、一行一段的小说），在每个缩进的行前分段；
-/// 没缩进的行接在上一段后面（折行）。
+/// 一个空行分出来的块：里面有两行以上段首缩进的（没有空行、靠缩进分段的中文小说），在每个缩进的行前分段；
+/// 没缩进的行接在上一段后面（折行），除非上一行明显比折行的宽度短（不到四分之三）——那是一段的末行，
+/// 下面没缩进的是章回标题、「（本章完）」、诗句这类单独的一行。折行的宽度取这一块里最常见的行长（至少 20 字才算硬折行）；
+/// 没缩进、以汉字为主的块也照短行收段。
 fn push_paragraph(units: &mut Vec<Unit>, par: &str, first: u32) {
     let lines: Vec<&str> = par.split('\n').collect();
-    if lines.len() < 2 || lines.iter().filter(|l| indented(l)).count() < 2 {
+    let by_indent = lines.iter().filter(|l| indented(l)).count() >= 2;
+    let lens: Vec<usize> = lines.iter().map(|l| l.trim_end().chars().count()).collect();
+    let width = wrap_width(&lens);
+    // 短行收段只在中文的硬折行里用（英文是参差的右边，短一截的行也可能在段中间）
+    let by_short = width >= 20 && (by_indent || mostly_han(par));
+    if lines.len() < 2 || !(by_indent || by_short) {
         push_block(units, par, first);
         return;
     }
     let (mut pos, mut start, mut start_line) = (0, 0, first);
     for (i, line) in lines.iter().enumerate() {
-        if i > 0 && indented(line) {
+        let after_short = by_short && i > 0 && lens[i - 1] * 4 < width * 3;
+        // 中文硬折行的块里，哪怕只有一行缩进也是新段
+        if i > 0 && ((by_indent || by_short) && indented(line) || after_short) {
             push_block(units, &par[start..pos - 1], start_line);
             start = pos;
             start_line = first + i as u32;
@@ -105,6 +129,31 @@ fn push_paragraph(units: &mut Vec<Unit>, par: &str, first: u32) {
         pos += line.len() + 1;
     }
     push_block(units, &par[start..], start_line);
+}
+
+/// 不算空白，一半以上是汉字。
+fn mostly_han(s: &str) -> bool {
+    let (mut han, mut all) = (0, 0);
+    for c in s.chars().filter(|c| !c.is_whitespace()) {
+        all += 1;
+        if matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+        {
+            han += 1;
+        }
+    }
+    han * 2 >= all && all > 0
+}
+
+/// 折行的宽度：十个字以上的行里最常见的长度（一样多取长的）；没有就取最长的。
+fn wrap_width(lens: &[usize]) -> usize {
+    let mut counts = std::collections::BTreeMap::new();
+    for &n in lens.iter().filter(|n| **n >= 10) {
+        *counts.entry(n).or_insert(0usize) += 1;
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(n, c)| (c, n))
+        .map_or_else(|| lens.iter().copied().max().unwrap_or(0), |(n, _)| n)
 }
 
 fn push_block(units: &mut Vec<Unit>, par: &str, first: u32) {
@@ -226,6 +275,20 @@ mod tests {
                 ((4, 4), "    第三段（半角缩进）。"),
             ]
         );
+        // 硬折行的小说：没缩进的章回标题单独成段
+        let wrapped = "\u{3000}\u{3000}一二三四五六七八九十一二三四五六七八\n九十一二三四五六七八九十一二三四五六七八九十\n末行。\n第二回　标题\n\u{3000}\u{3000}一二三四五六七八九十一二三四五六七八\n九十一二三四五六七八九十一二三四五六七八九十\n末。";
+        let got: Vec<_> = paragraphs(wrapped, &Cancel::new())
+            .unwrap()
+            .iter()
+            .map(lines)
+            .collect();
+        assert_eq!(got, vec![(1, 3), (4, 4), (5, 7)]);
+        // 没缩进的中文块：短行后面另起一段
+        let plain = "（本章完）\n第十二回　王熙凤毒设相思局　贾天祥正照风月鉴";
+        assert_eq!(paragraphs(plain, &Cancel::new()).unwrap().len(), 2);
+        // 英文的参差右边不拆
+        let english = "This line is fairly long, about as long as the others in it.\nShort one here,\nand then the paragraph goes on for a while longer still.";
+        assert_eq!(paragraphs(english, &Cancel::new()).unwrap().len(), 1);
         // 只有一行缩进的不拆；代码的缩进不算。
         assert_eq!(
             paragraphs("\u{3000}\u{3000}一段\n接着", &Cancel::new())

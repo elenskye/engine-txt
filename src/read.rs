@@ -270,6 +270,9 @@ impl Document {
         }
         for i in range.clone() {
             let unit = &self.units[i];
+            if !in_time(span, unit) {
+                continue;
+            }
             let (mut text, loc) = clamped(unit, clamp);
             // 这一块在它那一行里从第几个字起（从 0 起）
             let mut column = if line_span(&loc).is_some_and(|(a, b)| a == b) {
@@ -375,6 +378,9 @@ impl Document {
         let mut out = vec![];
         for i in range.clone() {
             let unit = &self.units[i];
+            if !in_time(span, unit) {
+                continue;
+            }
             let (mut text, _) = clamped(unit, clamp);
             if let Some(Span::Column { line, column, .. }) = span {
                 let col = self.column_of(i);
@@ -483,6 +489,21 @@ impl Document {
                 })
         };
         matches(true).or_else(|| matches(false))
+    }
+}
+
+/// 按时间读时，这一条和时间段有没有重叠（文件里没按时间排的字幕，夹在中间的不重叠的跳过）。
+fn in_time(span: Option<&Span>, unit: &Unit) -> bool {
+    match (span, &unit.loc) {
+        (
+            Some(Span::Time { start_ms, end_ms }),
+            Loc::Cue {
+                start_ms: a,
+                end_ms: b,
+                ..
+            },
+        ) => a < end_ms && b > start_ms,
+        _ => true,
     }
 }
 
@@ -788,6 +809,21 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             "bad_range"
+        );
+    }
+
+    #[test]
+    fn time_spans_skip_unsorted_cues_in_between() {
+        let d = doc(
+            "a.srt",
+            "1\n00:00:01,000 --> 00:00:02,000\n一\n\n2\n00:09:00,000 --> 00:09:01,000\n乱序\n\n3\n00:00:03,000 --> 00:00:04,000\n三\n",
+        );
+        let e = d
+            .read(Some(&Span::time("00:00:00-00:00:05").unwrap()), READ_CHARS)
+            .unwrap();
+        assert_eq!(
+            e.text,
+            "#1 00:00:01,000 → 00:00:02,000\n一\n\n#3 00:00:03,000 → 00:00:04,000\n三"
         );
     }
 

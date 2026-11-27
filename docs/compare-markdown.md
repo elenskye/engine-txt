@@ -12,6 +12,8 @@ cargo test --features samples --test legacy -- --nocapture markdown where
 | --- | --- | --- | --- |
 | `notes.md`（生成样本） | 4 / 2 | 35、40（两个 Setext 标题） | 无 |
 | 本仓库 `README.md`、`ROADMAP.md`、`HANDOFF.md`、`CHANGELOG.md`、`docs/design.md`、`docs/toolkit.md`、`docs/compare-decode.md` | 一样（3–16 节） | 无 | 无 |
+| `local/md/`（v0.2 Phase 6 的公开文档）：Vue 中文文档两篇、Rust 中文书一章、Rust 博客一篇 | 一样（2–18 节） | 无 | 无 |
+| `local/md/commonmark-readme.md`（整篇用 Setext 标题） | 6 / 0 | 6 个 Setext 标题 | 无 |
 
 ## 已知的差别（`where_pomelo_and_commonmark_differ` 每次都测）
 

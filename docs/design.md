@@ -14,7 +14,7 @@
 
 结论：EPUB 以 **Pith concept-engine 的 `epub` + `markup`** 为底（真书上跑过，容错读法是踩过坑的）；编码识别取 Pith 的顺序，再补上没声明编码时的猜测（Big5、GBK 都能认）；Markdown 的切节规则先对齐 Pomelo 的 `split_text`（代码块外的标题），再换成正经的解析器。字幕、RTF 三家都没有，新写。
 
-## 1. 工具清单草案
+## 1. 工具清单（v0.2 Phase 5 定稿，清单在 `tools/*.json`，接线见 `docs/toolkit.md`；下表是当初的草案，以清单为准）
 
 全是本机、只读：`cost: local`、`confirm: never`、`effects: { network: false, writes: none }`。照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。
 
@@ -93,6 +93,8 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
   - 标题路径可以只写后几级（「一、背景」），先找完全一样的，再找结尾一样的；目录序号「2.1」是第 2 个一级标题下的第 1 个子标题。
 - **长文件**：单元一次全读进来；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
 - **错误**：`Error::{NotText, UnknownEncoding, BadEncodingName, OtherEngine(OtherFormat), Drm, Damaged, BadRange, TooLarge, Unsupported, Cancelled, Io}`，`Display` 一句中文、不带路径；`kind()`、`hint()`、`retry()` 就是工具清单出错表里的三列，工具包那一 Phase 直接映射成 engine-core 的 `ToolError`。`OtherFormat::{Html, Pdf, Word, Sheet, Slides, Image}` 带 `engine()`、`tool()`（`web_extract`、`pdf_read`……）。
+- **find**（v0.2 Phase 5，`src/find.rs`）：`engine_txt::find(&doc, &query, span, &cancel) -> Found<Loc>`，问法和答法是 engine-core 的（`Query`、`Found`、`Hit`、`Match` 从本引擎根上再导出）；范围用 `Document::select` 挑单元，按行的两头只看范围里的行。
+- **工具包**（v0.2 Phase 5，`src/tools.rs`）：`engine_txt::tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-txt.rs`。
 - 公开的枚举都标 `#[non_exhaustive]`，以后加格式、加种类不算破坏接口。
 
 ## 3. 各格式的细节
@@ -114,7 +116,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - `guessed()` = `pattern` 或 `guess`。`replaced` 记着解不出、换成 U+FFFD 的字数（指定的编码不对时照样交回，模型看得到）。
 - 统一换行（`\r\n`、`\r` → `\n`），去掉开头的 BOM；其余一个字不改。原文的换行记在 `meta.newline`。
 - HZ 也能指定（`hz-gb-2312`），格式不对的地方换成替换符。
-- **段**（`src/text.rs`）：空行（只有空白，含全角空格）分段，记起止行。一块里有两行以上段首缩进的（行首是全角空格，或两个以上半角空格后接非 ASCII 的字；没有空行、一行一段的中文小说），在每个缩进的行前分段，没缩进的行算上一段的折行；代码和英文的缩进不算。一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的（网文常见）在 2000 字以内找最后一个句末（。！？；… 和后面的引号、括号；英文句号要跟空白）切，找不到才在第 2000 字处硬切。切出来的每块都是原文里连续的一段，行号照原文。
+- **段**（`src/text.rs`，v0.2 Phase 6 用两版真实《红楼梦》定）：空行（只有空白，含全角空格）分块；块里有两行以上段首缩进的（行首全角空格，或两个以上半角空格后接非 ASCII 的字），在每个缩进的行前分段，没缩进的行算上一段的折行；中文硬折行的块（以汉字为主、折行宽度至少 20 字）里，哪怕只有一行缩进也分段，另外上一行比折行宽度短四分之一以上时下一行另起一段（章回标题、「（本章完）」、单独一行的诗句）；折行宽度取块里十字以上的行最常见的长度。代码和英文的缩进、英文参差的右边不算。一段超过 2000 字时切开：先按整行装，单独一行超过 2000 字的在 2000 字以内找最后一个句末（。！？；… 和后面的引号、括号；英文句号要跟空白）切，找不到才硬切。切出来的每块都是原文里连续的一段，行号照原文。规则的来由见 `decisions/0005`。
 - 速度：20 MB 的 GBK 小说（23 万行）release 下 0.5 秒，内存约 126 MB。
 - 和 Pith、Pomelo 旧 `decode` 的对照见 `docs/compare-decode.md`。
 
@@ -126,7 +128,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - front matter 不进单元，放 `meta.front_matter`：`raw`（分隔线之间的原文）、`fields`（顶层单行的 `键: 值` / `键 = 值`，去掉引号；嵌套的、列表不列）、起止行。`title`、`author`、`date`、`lang` 填进 `meta`；没有 front matter 时书名取第一个一级标题。
 - 目录：所有标题建成树。
 - 和 Pomelo `split_text` 的对照见 `docs/compare-markdown.md`：本仓库的真实文档节边界一样；Setext、缩进代码、front matter 里的 `#`、HTML 块里的 `#` 四种写法 Pomelo 判错。
-- 已知：find 比的是原文，`有**粗体**和` 这种跨行内标记的整句找不到（按词能找到）；Phase 5 再看要不要去掉行内标记再比。
+- find 比的是去掉行内标记后的文字（`markdown::Plain`：pulldown-cmark 再解一遍单元，只留文字、行内代码和 HTML，块和格子之间留换行，每一小段记着原文的字节区间），所以 `有**粗体**和` 这种整句也能找到；交回的前后文也是去掉标记的，位置照原文换算。标题的 `{#id}`（VitePress、Hugo、pandoc 的写法）不进标题，放进单元的 `ids`。
 
 ### 3.3 EPUB：从容器到块（v0.3）
 
@@ -145,7 +147,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 ### 3.4 字幕（v0.2 Phase 3 定稿，`src/subtitles.rs`）
 
 - 开头是 `WEBVTT` 的按 vtt，别的按 srt。编码同 3.1。
-- 空行分块，每块里找含 `-->` 的时间行：前面一行是 cue id（srt 的序号、vtt 的标识，放 `Unit.ids`），后面是文字。漏了空行、几条挤在一块里的也拆开（下一条时间行前的纯数字行算它的序号）。vtt 的 `NOTE`、`STYLE`、`REGION` 块跳过；表头 `WEBVTT - 标题` 的标题填 `meta.title`。
+- 按行找含 `-->` 的时间行，每个开一条（v0.2 Phase 6 改：真实的《Tears of Steel》中文 srt 在序号、时间、文字之间都空一行，按空行分块会拆错）。vtt：文字是时间行下面连着的非空行，遇到空行就完，紧挨着时间行上面的一行是 cue id；`NOTE`、`STYLE`、`REGION` 块里没有时间行，自然跳过；表头 `WEBVTT - 标题` 的标题填 `meta.title`。srt：文字是到下一条为止的所有非空行，下一条时间行上面最近的非空行是纯数字的算它的序号（放 `Unit.ids`）。
 - 时间：`HH:MM:SS,mmm`、`HH:MM:SS.mmm`、`MM:SS.mmm`，小时不限位数，毫秒不足三位按小数补；时间行后面的 cue 设置不管。
 - 去掉 `<i>`、`<b>`、`<font …>`、`<c.xxx>`、`<00:00:03.500>`、`{\an8}` 这类标记，保留文字和换行；`<v 说话人>` 写成「说话人：」；`<rt>` 注音去掉；`&amp;`、`&lt;`、`&#…;` 等实体换回字。
 - 单元：一条一个，`Loc::Cue { index, start_ms, end_ms }`，`index` 是文件里的第几条（从 1 起，不用 srt 自己写的序号）；去掉标记后没字的那条不出单元，序号照算。
@@ -154,10 +156,10 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 ### 3.5 RTF（Mac 专属，v0.2 Phase 4 定稿，`src/rtf.rs`）
 
 - macOS：字节从标准输入交给 `/usr/bin/textutil -stdin -format rtf -convert txt -encoding UTF-8 -stdout`，不写临时文件；一次性子进程，等的时候查取消，取消就杀掉。为什么不用 AppKit 见 `decisions/0004`（实测只差几十毫秒）。
-- 转出来的文字照 txt 分段（含段首缩进），`Loc::Lines` 的行号指转出来的文字；`meta.encoding` 是 `None`。
+- 让 textutil 写 UTF-16（UTF-8 装不下 RTF 里没配对的代理 `\u-10187`，textutil 会直接失败，pandoc 的测试文件里就有），没配对的换成替换符。textutil 把每个 RTF 段落写成一行、段之间不空行，所以**一行一段**（`text::lines_as_paragraphs`），`Loc::Lines` 的行号指转出来的文字；`meta.encoding` 是 `None`。
 - textutil 读坏文件时退出码也是 0，只在 stderr 写一句：没有输出、stderr 有话就报 `damaged`。
 - 非 macOS：`unsupported`（「RTF 只在 macOS 上能读」）。
-- 只交文字，不留粗体、颜色。
+- 只交文字，不留粗体、颜色；文本框（`\shp`）里的字 textutil 不转，读出来是空的（LibreOffice 的 `tdf138210.rtf`）。
 
 ### 3.6 本机 HTML 文件：两种做法比较
 
@@ -195,7 +197,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 ## 6. 样本和真实文件
 
 - **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB 3 / EPUB 2（v0.3，照 Pith `fixture.rs` 现拼，加页码表、注释、字体混淆、加密正文各一份）。
-- **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过）：`local/txt/chardet/` 是 chardet 测试集里的 26 份真实文字（Big5、GB18030、GBK、HZ、UTF-16、UTF-8、Shift_JIS、CP932；github.com/chardet/test-data，版权归原发布者），`tests/real_files.rs` 拿目录名的编码强制解一遍逐字比；另要 GBK、Big5、UTF-16 的 txt 各几份；中文、英文、带页码表的 EPUB 各一两本（Pith 本机的 `local/wealth-of-nations/` 两本可以先复制过来）；几份真实的 Markdown 笔记和字幕。
+- **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过；来源和许可证见 `local/SOURCES.md`，v0.2 Phase 6 站主让本机 Claude 从网上找公开材料）：`txt/chardet/` chardet 测试集的 26 份真实编码样本；`txt/novels/` 两版《红楼梦》（Gutenberg 的繁体版、网上的简体网文排版版，都是公有领域）和本机转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本；`subtitles/` Blender 开放电影《Sintel》《Tears of Steel》的社区字幕（GBK、UTF-16、UTF-8 带不带 BOM，CC BY）和 web-platform-tests 的 WebVTT；`rtf/` LibreOffice、pandoc 的 RTF 测试文件；`md/` Vue 中文文档、Rust 中文书、Rust 博客（TOML front matter）、CommonMark 的 README（Setext 标题）。`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；随机截 300 段原文去找（模型照着打的写法，含简体找繁体）都在原处整句找到；字幕的时间行全认出来；顺着 `next` 每份都读得到底。
 - 批量核对：`examples/probe`（或命令行 `engine-txt call txt_info`）把 `local/` 下每份文件读一遍，打印格式、编码、单元数、目录项数、页码来源，人看一遍。
 
 ## 7. Mac 专属
@@ -207,4 +209,3 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
 - 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
-- 超长段落切段的阈值（2000 字）和段首缩进的认法：v0.2 Phase 6 用真实网文核对。

@@ -3,10 +3,14 @@
 //!
 //! `local/txt/chardet/<编码>-<语言>/`：chardet 测试集的真实文字（github.com/chardet/test-data，版权归原发布者）。
 //! 目录名就是正确的编码：自己认出来的文字要和按目录名的编码强制解出来的逐字一样。
+//!
+//! v0.2 Phase 6 的公开材料（来源见 `local/SOURCES.md`）：`txt/novels/` 两版《红楼梦》和它们的 GBK、Big5、UTF-16 副本，
+//! `subtitles/` Blender 开放电影的社区字幕和 web-platform-tests 的 WebVTT，`rtf/` LibreOffice 和 pandoc 的测试文件，
+//! `md/` 几份公开的中英文文档。
 
 use std::path::{Path, PathBuf};
 
-use engine_txt::{DetectedBy, Options};
+use engine_txt::{DetectedBy, Document, Format, Loc, Newline, Options, Query, Span};
 
 fn root() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("ENGINE_TXT_LOCAL")?);
@@ -116,4 +120,329 @@ fn every_local_file_reads_or_says_why() {
             Err(e) => assert!(!e.to_string().is_empty()),
         }
     }
+}
+
+fn open(root: &Path, rel: &str) -> Option<Document> {
+    let p = root.join(rel);
+    p.is_file()
+        .then(|| engine_txt::open(&p, &Options::default()).unwrap_or_else(|e| panic!("{rel}：{e}")))
+}
+
+/// 一样的文字、一样的单元（位置和文字）。
+fn same_units(a: &Document, b: &Document) -> bool {
+    a.units.len() == b.units.len()
+        && a.units
+            .iter()
+            .zip(&b.units)
+            .all(|(x, y)| x.loc == y.loc && x.text == y.text)
+}
+
+#[test]
+fn novels_in_every_encoding_split_the_same() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let n = "txt/novels/";
+    let Some(web) = open(&root, &format!("{n}hongloumeng-web.txt")) else {
+        return eprintln!("没有 {n}，跳过");
+    };
+    let gbk = open(&root, &format!("{n}hongloumeng-web.gbk-crlf.txt")).unwrap();
+    assert_eq!(gbk.meta.encoding.as_ref().unwrap().label(), "GBK（猜的）");
+    assert_eq!(gbk.meta.newline, Some(Newline::Crlf));
+    assert!(same_units(&web, &gbk), "GBK 副本和原文分出来的不一样");
+
+    let gut = open(&root, &format!("{n}hongloumeng-gutenberg-24264.txt")).unwrap();
+    let utf16 = open(&root, &format!("{n}hongloumeng-gutenberg.utf16-bom.txt")).unwrap();
+    assert_eq!(
+        utf16.meta.encoding.as_ref().unwrap().label(),
+        "UTF-16LE（有 BOM）"
+    );
+    assert!(same_units(&gut, &utf16), "UTF-16 副本和原文分出来的不一样");
+    // Big5 副本有 4 个字转不了（换成了 ?），所以和强制按 Big5 解的比
+    let big5_bytes =
+        std::fs::read(root.join(format!("{n}hongloumeng-gutenberg.big5.txt"))).unwrap();
+    let auto = engine_txt::decode(&big5_bytes, None).unwrap();
+    assert_eq!(auto.encoding.label(), "Big5（猜的）");
+    assert_eq!(
+        auto.text,
+        engine_txt::decode(&big5_bytes, Some("big5")).unwrap().text
+    );
+    let big5 = open(&root, &format!("{n}hongloumeng-gutenberg.big5.txt")).unwrap();
+    assert_eq!(big5.units.len(), gut.units.len());
+
+    for (name, d) in [("网文版", &web), ("Gutenberg 版", &gut)] {
+        let cjk: Vec<_> = d
+            .units
+            .iter()
+            .filter(|u| {
+                u.text
+                    .chars()
+                    .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            })
+            .collect();
+        let indented = cjk
+            .iter()
+            .filter(|u| u.text.starts_with('\u{3000}'))
+            .count();
+        let inner = cjk.iter().filter(|u| u.text.contains("\n\u{3000}")).count();
+        let longest = d
+            .units
+            .iter()
+            .map(|u| u.text.chars().count())
+            .max()
+            .unwrap();
+        let avg = d.chars() / d.units.len().max(1);
+        eprintln!(
+            "{name}：{} 行 → {} 段，平均 {avg} 字，最长 {longest} 字；中文段 {}，段首缩进的 {indented}，段中间还有缩进行的 {inner}",
+            d.meta.lines,
+            d.units.len(),
+            cjk.len()
+        );
+        assert!(longest <= 2000);
+        // 不缩进的是章回标题、「（本章完）」、单独一行的诗句
+        assert!(indented * 10 >= cjk.len() * 7, "{name}：段首缩进的不到七成");
+        assert_eq!(inner, 0, "{name}：有两段被拼在一起");
+    }
+}
+
+/// 确定的伪随机数（不引依赖）。
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % n.max(1)
+    }
+}
+
+/// 从原文随机截一段，模型照着打（去掉换行）去找，要在原来那几行找到。
+fn snippets(d: &Document, count: usize, seed: u64, simplify: bool) -> (usize, usize, Vec<String>) {
+    let mut rng = Lcg(seed);
+    let (mut tried, mut ok, mut fails) = (0, 0, vec![]);
+    while tried < count {
+        let i = rng.next(d.units.len());
+        let u = &d.units[i];
+        let chars: Vec<(usize, char)> = u.text.char_indices().collect();
+        if chars.len() < 12 {
+            continue;
+        }
+        let len = 6 + rng.next(15);
+        let start = rng.next(chars.len().saturating_sub(len));
+        let end_byte = chars.get(start + len).map_or(u.text.len(), |(b, _)| *b);
+        let raw = &u.text[chars[start].0..end_byte];
+        // 从第一个不是空白的字算行（模型照着打的是字，不是换行）
+        let lead = raw.len() - raw.trim_start().len();
+        let raw = raw.trim_start();
+        let at = chars[start].0 + lead;
+        if raw.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
+            continue;
+        }
+        tried += 1;
+        // 照着打：中文旁的换行不打，两边都是西文的打成空格
+        let typed: String = {
+            let cs: Vec<char> = raw.chars().collect();
+            cs.iter()
+                .enumerate()
+                .filter_map(|(k, c)| match c {
+                    '\n' if k > 0
+                        && k + 1 < cs.len()
+                        && cs[k - 1].is_ascii()
+                        && cs[k + 1].is_ascii() =>
+                    {
+                        Some(' ')
+                    }
+                    '\n' => None,
+                    c => Some(*c),
+                })
+                .collect()
+        };
+        let typed = if simplify {
+            engine_core::find::normalize(&typed).text
+        } else {
+            typed
+        };
+        let want = u.locate(at..at + 1);
+        let Loc::Lines {
+            first: want_line, ..
+        } = want
+        else {
+            panic!()
+        };
+        let mut q = Query::new(typed.trim());
+        q.max_hits = 100;
+        let scope = Span::lines(&format!(
+            "{}-{}",
+            want_line.saturating_sub(2).max(1),
+            want_line + 2
+        ))
+        .unwrap();
+        let found = engine_txt::find(d, &q, Some(&scope), &engine_txt::Cancel::new()).unwrap();
+        let hit = found.hits.iter().any(|h| matches!(h.location, Loc::Lines { first, last } if first <= want_line && want_line <= last.max(first)));
+        if hit && found.hits[0].how == engine_txt::Match::Phrase {
+            ok += 1;
+        } else if fails.len() < 8 {
+            fails.push(format!("第 {want_line} 行「{}」", raw.replace('\n', "⏎")));
+        }
+    }
+    (tried, ok, fails)
+}
+
+#[test]
+fn random_snippets_are_found_where_they_came_from() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    for (rel, simplify) in [
+        ("txt/novels/hongloumeng-web.gbk-crlf.txt", false),
+        ("txt/novels/hongloumeng-gutenberg.big5.txt", false),
+        // 繁体原文，用简体去找
+        ("txt/novels/hongloumeng-gutenberg-24264.txt", true),
+    ] {
+        let Some(d) = open(&root, rel) else { continue };
+        let (tried, ok, fails) = snippets(&d, 300, rel.len() as u64, simplify);
+        eprintln!(
+            "{rel}{}：{ok}/{tried} 整句找到；没找到的：{fails:?}",
+            if simplify { "（简体去找）" } else { "" }
+        );
+        assert!(ok * 100 >= tried * 99, "{rel}：整句找到的不到 99%");
+    }
+    // 整本里找一次，看速度
+    if let Some(d) = open(&root, "txt/novels/hongloumeng-web.gbk-crlf.txt") {
+        let t = std::time::Instant::now();
+        let f =
+            engine_txt::find(&d, &Query::new("林黛玉"), None, &engine_txt::Cancel::new()).unwrap();
+        eprintln!(
+            "整本找「林黛玉」：{} 处，{:?}（debug）",
+            f.total,
+            t.elapsed()
+        );
+        // 18 处在一行里，2 处被换行拆开（Python 数过）
+        assert_eq!(f.total, 20);
+    }
+}
+
+#[test]
+fn real_subtitles_have_every_cue() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let mut files = vec![];
+    walk(&root.join("subtitles"), &mut files);
+    files.sort();
+    for f in &files {
+        let rel = f.file_name().unwrap().to_string_lossy().to_string();
+        let d = engine_txt::open(f, &Options::default()).unwrap_or_else(|e| panic!("{rel}：{e}"));
+        assert_eq!(d.format, Format::Subtitles);
+        let decoded = engine_txt::decode(&std::fs::read(f).unwrap(), None)
+            .unwrap()
+            .text;
+        let timing = decoded.lines().filter(|l| l.contains("-->")).count() as u32;
+        let last = d
+            .units
+            .iter()
+            .filter_map(|u| match u.loc {
+                Loc::Cue { index, .. } => Some(index),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        eprintln!(
+            "{rel}：{}，{timing} 个时间行，{} 条有字",
+            d.meta.encoding.as_ref().unwrap().label(),
+            d.units.len()
+        );
+        if rel.ends_with(".srt") {
+            assert_eq!(last, timing, "{rel}：时间行没全认出来");
+        }
+    }
+    let chs = engine_txt::open(root.join("subtitles/sintel_chs.srt"), &Options::default()).unwrap();
+    assert_eq!(chs.meta.encoding.unwrap().label(), "GBK（猜的）");
+    let cn = engine_txt::open(root.join("subtitles/sintel_cn.srt"), &Options::default()).unwrap();
+    assert_eq!(cn.meta.encoding.unwrap().label(), "UTF-16LE（有 BOM）");
+    assert_eq!((chs.units.len(), cn.units.len()), (26, 26));
+}
+
+#[test]
+fn real_rtf_and_markdown_read() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    for dir in ["rtf", "md"] {
+        let mut files = vec![];
+        walk(&root.join(dir), &mut files);
+        files.sort();
+        for f in &files {
+            let rel = f.file_name().unwrap().to_string_lossy().to_string();
+            match engine_txt::open(f, &Options::default()) {
+                Ok(d) => {
+                    let first = d
+                        .units
+                        .first()
+                        .map(|u| {
+                            u.text
+                                .chars()
+                                .take(30)
+                                .collect::<String>()
+                                .replace('\n', "⏎")
+                        })
+                        .unwrap_or_default();
+                    eprintln!(
+                        "{rel}：{}，{} 段，目录 {} 项，开头「{first}」",
+                        d.format.label(),
+                        d.units.len(),
+                        d.outline.len()
+                    );
+                    if dir == "md" {
+                        assert!(!d.outline.is_empty(), "{rel} 没有目录");
+                    }
+                }
+                Err(e) if cfg!(not(target_os = "macos")) && dir == "rtf" => {
+                    assert_eq!(e.kind(), "unsupported")
+                }
+                Err(e) => panic!("{rel}：{e}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn every_local_file_reads_to_the_end_with_next() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let mut files = vec![];
+    walk(&root, &mut files);
+    files.sort();
+    let mut checked = 0;
+    for f in &files {
+        let Ok(d) = engine_txt::open(f, &Options::default()) else {
+            continue;
+        };
+        let want: usize = d
+            .units
+            .iter()
+            .map(|u| u.text.chars().filter(|c| !c.is_whitespace()).count())
+            .sum();
+        let mut got = 0;
+        let mut span = None;
+        for round in 0.. {
+            let e = d.read(span.as_ref(), 3000).unwrap();
+            got += e.chars;
+            match e.next {
+                Some(n) => span = Some(n),
+                None => break,
+            }
+            assert!(round < 5000, "{} 读不完", f.display());
+        }
+        // chars 数的是交出的字（含空白），所以至少有原文不算空白的那么多
+        assert!(
+            got >= want,
+            "{}：读到 {got} 字，原文 {want} 字",
+            f.display()
+        );
+        checked += 1;
+    }
+    eprintln!("顺着 next 读到底：{checked} 份");
 }

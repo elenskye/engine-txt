@@ -97,6 +97,7 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
         | MdOptions::ENABLE_STRIKETHROUGH
         | MdOptions::ENABLE_TASKLISTS
         | MdOptions::ENABLE_FOOTNOTES
+        | MdOptions::ENABLE_HEADING_ATTRIBUTES
         | MdOptions::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | MdOptions::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     let lines = Lines::new(text);
@@ -113,7 +114,8 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
     // 最外层是列表时，列表项在深度 1
     let mut in_list = false;
     // 正在收的标题：层级、原文区间、标题文字
-    let mut heading: Option<(u8, Range<usize>, String)> = None;
+    // 正在收的标题：层级、原文区间、标题文字、`{#id}` 写的锚点
+    let mut heading: Option<(u8, Range<usize>, String, Option<String>)> = None;
     let mut front: Option<Range<usize>> = None;
     for (n, (event, range)) in Parser::new_ext(text, md).into_offset_iter().enumerate() {
         if n % 4096 == 0 {
@@ -123,8 +125,13 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
             Event::Start(tag) => {
                 if depth == 0 {
                     match &tag {
-                        Tag::Heading { level, .. } => {
-                            heading = Some((*level as u8, range.clone(), String::new()))
+                        Tag::Heading { level, id, .. } => {
+                            heading = Some((
+                                *level as u8,
+                                range.clone(),
+                                String::new(),
+                                id.as_ref().map(|i| i.to_string()),
+                            ))
                         }
                         Tag::MetadataBlock(_) => front = Some(range.clone()),
                         Tag::List(_) => in_list = true,
@@ -154,7 +161,7 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
                 if depth == 0 {
                     match end {
                         TagEnd::Heading(_) => {
-                            if let Some((level, r, title)) = heading.take() {
+                            if let Some((level, r, title, id)) = heading.take() {
                                 while path.last().is_some_and(|(l, _)| *l >= level) {
                                     path.pop();
                                 }
@@ -169,11 +176,16 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
                                     first,
                                     last,
                                 };
-                                out.units.push(Unit::new(
+                                let mut unit = Unit::new(
                                     loc.clone(),
                                     UnitKind::Heading { level },
                                     slice(text, &r),
-                                ));
+                                );
+                                // `# 简介 {#introduction}`（VitePress、Hugo、pandoc 的写法）：锚点进 ids，不进标题
+                                if let Some(id) = id {
+                                    unit.ids.push(crate::Anchor { id, at: 0 });
+                                }
+                                out.units.push(unit);
                                 out.headings.push(Heading {
                                     title: path.last().unwrap().1.clone(),
                                     level,
@@ -192,12 +204,12 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
                 }
             }
             Event::Text(t) | Event::Code(t) => {
-                if let Some((_, _, title)) = heading.as_mut() {
+                if let Some((_, _, title, _)) = heading.as_mut() {
                     title.push_str(&t);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some((_, _, title)) = heading.as_mut() {
+                if let Some((_, _, title, _)) = heading.as_mut() {
                     title.push(' ');
                 }
             }
@@ -340,7 +352,8 @@ impl Plain {
         let md = MdOptions::ENABLE_TABLES
             | MdOptions::ENABLE_STRIKETHROUGH
             | MdOptions::ENABLE_TASKLISTS
-            | MdOptions::ENABLE_FOOTNOTES;
+            | MdOptions::ENABLE_FOOTNOTES
+            | MdOptions::ENABLE_HEADING_ATTRIBUTES;
         let mut p = Plain {
             text: String::new(),
             pieces: vec![],
@@ -514,6 +527,15 @@ mod tests {
         assert_eq!(sec(&d.units[0]).2, 9);
         let toml = doc("+++\ntitle = 'T'\n+++\n\n正文\n");
         assert_eq!(toml.meta.title.as_deref(), Some("T"));
+    }
+
+    #[test]
+    fn heading_anchors_go_to_ids() {
+        let d = doc("# 简介 {#introduction}\n\n正文\n");
+        assert_eq!(d.outline[0].title, "简介");
+        assert_eq!(d.units[0].ids[0].id, "introduction");
+        assert_eq!(d.units[0].text, "# 简介 {#introduction}");
+        assert_eq!(Plain::new("# 简介 {#introduction}").text, "简介\n");
     }
 
     #[test]
