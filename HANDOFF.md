@@ -1,46 +1,22 @@
 # HANDOFF
 
-更新：2026-11-27 · v0.1.0 计划 · Claude Code
+更新：2026-11-27 · v0.2.0 Phase 1 · 本机 Claude Code（站主让本机 Claude 直接做 Phase 1、2，不经 Codex）
 
 ## 现在在哪
 
-v0.1.0：只有计划和骨架，没有可用的接口。写了 `CLAUDE.md`（「一」到「五」照抄总仓库 `GUIDE.md`，用总仓库的 `scripts/compose-claude.py` 生成）、`README.md`、`ROADMAP.md`（版本表到 1.0、v0.2.0 的 Phase 计划）、`CHANGELOG.md`、`docs/design.md`、`docs/toolkit.md`、`docs/decisions/0001`、`THIRD_PARTY.md`、`Cargo.toml`、`src/lib.rs`（只有 `VERSION` 和版本测试）。
+v0.2.0 Phase 1 完成：类型、生成样本、`local/` 批量读取骨架。还没有 `open`（Phase 2）。
+
+- 类型：`src/types.rs`（`Document`、`Meta`、`Encoding`、`DetectedBy`、`Newline`、`FrontMatter`、`OutlineItem`、`Unit`、`UnitKind`、`PageBreak`、`Anchor`、`NoteRef`、`Options`）、`src/loc.rs`（`Loc`、`label`、`Unit::locate` 用的收窄）、`src/error.rs`（`Error`、`OtherFormat`，带 `kind`、`hint`、`retry`）、`src/cancel.rs`（`Cancel`、`Source` 的占位，`decisions/0002`）。设计稿 §2 已按代码定稿。
+- 样本：feature `samples` 的 `samples::generate()`，40 份（编码、换行、分段、扩展名、二进制、别的引擎、Markdown、字幕、RTF、EPUB 开头）；`cargo run --example samples --features samples` 写进 `samples/out/`。
+- 真实文件骨架：`examples/probe.rs`（列 `local/` 下的文件）、`tests/real_files.rs`（`ENGINE_TXT_LOCAL` 指路径，没设就跳过）。
+- `local/txt/chardet/`：站主同意后从 github.com/chardet/test-data 下的 26 个真实编码样本（Big5、GB18030、GBK、HZ、UTF-16、UTF-8、Shift_JIS、CP932），不进 Git。
+- 决定：`decisions/0002`（Cancel、Source 占位）、`0003`（不在计划里的扩展名当 txt 读，CSV 交 excel）。
 
 ## 测试
 
-- `./scripts/check.sh`：通过（`cargo fmt --check`、`cargo test` 1 个、`cargo clippy --all-targets -D warnings`）。
-- `cargo check --target aarch64-unknown-linux-gnu --all-targets`：通过。
-
-## 未完成与已知问题
-
-- 全部功能都还没做，见 `ROADMAP.md` v0.2.0。
-- v0.2.0 Phase 5（工具包和 `txt_find`）要等 engine-core 发出 v0.2.0 的 tag。
-
-## 等站主
-
-1. **GitHub 仓库**：建 `elenskye/engine-txt`，加远端并推：
-
-   ```bash
-   git -C ~/Documents/GitHub/personal-engine-studio/engine-txt remote add origin https://github.com/elenskye/engine-txt.git
-   ```
-
-   ```bash
-   git -C ~/Documents/GitHub/personal-engine-studio/engine-txt push -u origin main
-   ```
-
-2. **看 v0.2.0 的计划**：`ROADMAP.md`「v0.2.0」和 `docs/design.md`，看过说一声就能开工。
-3. **真实文件的副本**（v0.2 Phase 6 和 v0.3 用，放 `local/`，不进 Git）：
-
-   ```bash
-   mkdir -p ~/Documents/GitHub/personal-engine-studio/engine-txt/local/txt ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub ~/Documents/GitHub/personal-engine-studio/engine-txt/local/md ~/Documents/GitHub/personal-engine-studio/engine-txt/local/subtitles
-   ```
-
-   ```bash
-   cp ~/Documents/GitHub/pith/local/wealth-of-nations/*.epub ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub/
-   ```
-
-   再往这几个文件夹里放：GBK、Big5、UTF-16 的 txt 各几份（老网站下载的小说、旧文档都行）→ `local/txt/`；再一两本中文、英文 EPUB，最好有一本带纸书页码（出版社正版的常有）→ `local/epub/`；几份自己的 Markdown 笔记 → `local/md/`；几个 srt / vtt 字幕 → `local/subtitles/`。
+- `./scripts/check.sh`：通过（加了 `--features samples` 那一组）。
+- `cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples`：通过。
 
 ## 下一轮
 
-站主看过计划后 → 让 Codex 做 v0.2.0 Phase 1：「读 engine-txt 的 AGENTS.md、HANDOFF.md、ROADMAP.md『v0.2.0』、docs/design.md；做 Phase 1（类型、生成样本、真实文件骨架），做完写 HANDOFF」。Codex 做完回到本机 Claude 审核、commit。
+Phase 2：编码识别、二进制判定、换行统一、分段、`open` / `from_bytes`、和 Pith、Pomelo 旧 `decode` 的对照记录。

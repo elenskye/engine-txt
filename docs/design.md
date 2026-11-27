@@ -37,40 +37,49 @@
   | `damaged` | 文件坏了，打不开。 | 告诉用户 | 否 |
   | `bad_range` | 没有这一段（行号、章节、时间超出）。 | 先用 `txt_outline` 或 `txt_info` 看范围 | 是 |
 
-## 2. Rust 接口草案
+## 2. Rust 接口（v0.2 Phase 1 定稿）
 
-全部同步，`Document` 读完就是普通数据（`Send`，可以跨线程）。
+全部同步，`Document` 读完就是普通数据（`Send + Sync`，可以跨线程）。代码在 `src/types.rs`、`src/loc.rs`、`src/error.rs`、`src/cancel.rs`。
 
 ```rust
-let doc = engine_txt::open(path, &Options::default())?;   // 或 from_bytes(bytes, name_hint, &opts)
-doc.format;      // Text | Markdown | Epub | Subtitles | Rtf
-doc.meta;        // Meta { title, creators, language, encoding: Option<Encoding { name, guessed: bool }>, front_matter, page_source, … }
-doc.outline;     // Vec<OutlineItem { title, level, loc: Loc, children }>
+let doc = engine_txt::open(path, &Options::default())?;   // 或 from_bytes(bytes, Some("名字.txt"), &opts)
+doc.format;      // Format::{Text, Markdown, Subtitles, Rtf, Epub}
+doc.meta;        // Meta { title, creators, language, publisher, date, identifier, encoding, newline, front_matter, page_source, bytes, lines }
+doc.outline;     // Vec<OutlineItem { title, level, loc, children }>
 doc.units;       // Vec<Unit>：按原文顺序
-```
+doc.chars();     // 字数（不算空白）
 
-```rust
+pub struct Options { pub encoding: Option<String>, pub max_bytes: u64 /* 默认 200 MB */, pub cancel: Cancel }
+
+pub struct Encoding { pub name: String /* encoding_rs 的名字 */, pub by: DetectedBy, pub bom: bool, pub replaced: usize }
+pub enum DetectedBy { Given, Bom, Valid, Declared, Pattern, Guess }   // guessed() = Pattern | Guess
+pub enum Newline { Lf, Crlf, Cr, Mixed }                               // 读出来的文字一律是 \n
+
 pub struct Unit {
-    pub loc: Loc,              // 这一单元在原文件里的位置
-    pub kind: UnitKind,        // Paragraph | Heading(u8) | Code | Table | ListItem | Quote | Cue | FrontMatter
-    pub text: String,          // 原样的文字（只统一换行）
-    pub source: Source,        // 都是 Text（engine-core 的类型，留给以后 OCR 的格式用）
-    pub breaks: Vec<(usize, String)>, // EPUB 段内分页点：字节位置 + 页码
-    pub ids: Vec<(String, usize)>,    // EPUB 的 id 和位置（回跳、注释用）
-    pub noterefs: Vec<NoteRef>,       // EPUB 注释引用（不进正文）
+    pub loc: Loc,
+    pub kind: UnitKind,          // Paragraph | Heading { level } | Code | Table | ListItem | Quote | Cue
+    pub text: String,            // 原样的文字（只统一换行）
+    pub source: Source,          // 都是 Text
+    pub breaks: Vec<PageBreak>,  // EPUB 段内分页点 { at: 字节位置, page }
+    pub ids: Vec<Anchor>,        // EPUB 的 id、vtt 的 cue id { id, at }
+    pub noterefs: Vec<NoteRef>,  // EPUB 注释引用 { at, marker, target }（不进正文）
 }
+unit.locate(byte_range) -> Loc;  // find 命中后收窄位置：行号按前面的换行数推，EPUB 页码取前面最近的分页点
 
-pub enum Loc {
-    Lines { first: u32, last: u32 },                                         // txt、RTF
-    Section { path: Vec<String>, paragraph: u32, first: u32, last: u32 },    // Markdown：标题路径 + 本节第几段 + 起止行
+pub enum Loc {                   // 序列化带 "kind"；label() 是给模型和人看的写法（§4）
+    Lines { first: u32, last: u32 },                                        // txt、RTF
+    Section { path: Vec<String>, paragraph: u32, first: u32, last: u32 },   // Markdown；标题本身 paragraph = 0
     Epub { spine: u32, file: String, chapter: String, paragraph: u32, page: Option<String> },
     Cue { index: u32, start_ms: u64, end_ms: u64 },
 }
 ```
 
-- **读和 find 共用单元**：`txt_read` 按范围挑单元拼出文字；`txt_find` 把单元一个个交给 engine-core 的 `Finder`，命中后用字节区间把 `Loc` 收窄（txt 精确到行，EPUB 的页码按命中处之前最近的分页点）。
-- **长文件**：单元一次全读进来（几十 MB 的 txt 也够用）；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
-- **错误**：`Error` 枚举（`NotText`、`UnknownEncoding`、`OtherEngine(Kind)`、`Drm`、`Damaged`、`BadRange`、`TooLarge`、`Unsupported`、`Cancelled`、`Io`），`Display` 一句中文，映射到 engine-core 的 `ToolError`。
+- **front matter** 不进单元，放 `meta.front_matter`（`raw`、顶层的 `fields`、起止行）。
+- **`Cancel`、`Source`**：engine-core v0.2.0 发 tag 之前先在本引擎里放同形状的占位（`decisions/0002`），钉上 tag 后换成 `pub use engine_core::…`，调用方写法不变。
+- **读和 find 共用单元**：`txt_read` 按范围挑单元拼出文字；`txt_find` 把单元一个个交给 engine-core 的 `Finder`，命中后用 `Unit::locate` 收窄位置。
+- **长文件**：单元一次全读进来；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
+- **错误**：`Error::{NotText, UnknownEncoding, BadEncodingName, OtherEngine(OtherFormat), Drm, Damaged, BadRange, TooLarge, Unsupported, Cancelled, Io}`，`Display` 一句中文、不带路径；`kind()`、`hint()`、`retry()` 就是工具清单出错表里的三列，工具包那一 Phase 直接映射成 engine-core 的 `ToolError`。`OtherFormat::{Html, Pdf, Word, Sheet, Slides, Image}` 带 `engine()`、`tool()`（`web_extract`、`pdf_read`……）。
+- 公开的枚举都标 `#[non_exhaustive]`，以后加格式、加种类不算破坏接口。
 
 ## 3. 各格式的细节
 

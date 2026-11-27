@@ -1,0 +1,446 @@
+//! 生成样本（feature `samples`）：现拼，文字是为本仓库写的，提交得了。
+//!
+//! `generate()` 交回每份样本的文件名、字节和期望的结果；`write_all` 落到目录里（`examples/samples` 写 `samples/out/`）。
+//! 设计见 `docs/design.md` §6。EPUB 的样本 v0.3 再加。
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use encoding_rs::{BIG5, Encoding as Enc, GB18030, GBK, SHIFT_JIS, WINDOWS_1252};
+
+use crate::{DetectedBy, Format};
+
+/// 一份样本。
+#[derive(Debug, Clone)]
+pub struct Sample {
+    /// 文件名（带扩展名，决定格式）。
+    pub name: &'static str,
+    pub bytes: Vec<u8>,
+    pub expect: Expect,
+}
+
+/// 读这份样本应该得到的。
+#[derive(Debug, Clone, Default)]
+pub struct Expect {
+    /// 读得出来时的格式。
+    pub format: Option<Format>,
+    /// 编码名（encoding_rs 的写法）和认法。
+    pub encoding: Option<&'static str>,
+    pub by: Option<DetectedBy>,
+    /// 读这份样本应报的错误种类（`Error::kind`）。
+    pub error: Option<&'static str>,
+    /// 统一换行后的全文（纯文本类样本）。
+    pub text: Option<String>,
+}
+
+/// 简体中文，带几个 GB2312 外、GBK 里的字（堃）。
+pub const ZH_HANS: &str = "第一章　春天的河\n\n　　河水在三月里涨起来，岸边的柳树刚冒出新芽。镇上的人说，今年的雨来得早。\n\n　　我沿着河堤往北走，路过一座石桥，桥下有人在洗衣服。老李堃在桥头卖茶。\n\nA line in English, with numbers 2026 and “quotes” — and a dash.\n";
+/// 繁体中文。
+pub const ZH_HANT: &str = "第一章　山城的雨\n\n　　山城的雨總是下個不停，石階上長滿了青苔。茶館裡的老人說，這樣的天氣適合讀書。\n\n　　我撐著傘走過舊街，轉角的書店還開著，櫥窗裡擺著幾本泛黃的詩集。\n";
+/// 日文。
+pub const JA: &str = "第一章　海辺の町\n\n　朝早く、港には小さな漁船が並んでいた。潮の匂いがする風が、坂道をゆっくり上ってくる。\n\n　駅前の喫茶店で、私は温かいコーヒーを飲みながら手紙を書いた。\n";
+/// 法文（Windows-1252）。
+pub const FR: &str = "Le café de la place\n\nCe matin, la serveuse a apporté un croissant et un thé brûlant. Les élèves du lycée traversaient la rue en riant.\n\nÀ midi, le marché était déjà fermé.\n";
+/// 英文。
+pub const EN: &str = "Notes from the harbour\n\nThe boats left early this morning.\nThe wind was cold and the sky was clear.\n\nBy noon the fish market had closed.\n";
+/// GB18030 才有的字（四字节）和欧元符号。
+pub const ZH_GB18030: &str = "四字节的字：𠮷野家。欧元符号：€。\n\n第二段照常。\n";
+
+/// 全部生成样本。
+pub fn generate() -> Vec<Sample> {
+    let mut out = vec![
+        // 编码
+        text(
+            "utf8.txt",
+            ZH_HANS.as_bytes().to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            ZH_HANS,
+        ),
+        text(
+            "utf8-bom.txt",
+            [&[0xEF, 0xBB, 0xBF][..], ZH_HANS.as_bytes()].concat(),
+            "UTF-8",
+            DetectedBy::Bom,
+            ZH_HANS,
+        ),
+        text(
+            "utf16le-bom.txt",
+            utf16(ZH_HANS, true, true),
+            "UTF-16LE",
+            DetectedBy::Bom,
+            ZH_HANS,
+        ),
+        text(
+            "utf16be-bom.txt",
+            utf16(ZH_HANS, false, true),
+            "UTF-16BE",
+            DetectedBy::Bom,
+            ZH_HANS,
+        ),
+        text(
+            "utf16le.txt",
+            utf16(ZH_HANS, true, false),
+            "UTF-16LE",
+            DetectedBy::Pattern,
+            ZH_HANS,
+        ),
+        text(
+            "utf16be.txt",
+            utf16(ZH_HANS, false, false),
+            "UTF-16BE",
+            DetectedBy::Pattern,
+            ZH_HANS,
+        ),
+        text(
+            "utf16le-english.txt",
+            utf16(EN, true, false),
+            "UTF-16LE",
+            DetectedBy::Pattern,
+            EN,
+        ),
+        text(
+            "utf16be-english.txt",
+            utf16(EN, false, false),
+            "UTF-16BE",
+            DetectedBy::Pattern,
+            EN,
+        ),
+        text(
+            "gbk.txt",
+            legacy(GBK, ZH_HANS),
+            "GBK",
+            DetectedBy::Guess,
+            ZH_HANS,
+        ),
+        text(
+            "gb18030.txt",
+            legacy(GB18030, ZH_GB18030),
+            "GBK",
+            DetectedBy::Guess,
+            ZH_GB18030,
+        ),
+        text(
+            "big5.txt",
+            legacy(BIG5, ZH_HANT),
+            "Big5",
+            DetectedBy::Guess,
+            ZH_HANT,
+        ),
+        text(
+            "shift_jis.txt",
+            legacy(SHIFT_JIS, JA),
+            "Shift_JIS",
+            DetectedBy::Guess,
+            JA,
+        ),
+        text(
+            "windows-1252.txt",
+            legacy(WINDOWS_1252, FR),
+            "windows-1252",
+            DetectedBy::Guess,
+            FR,
+        ),
+        // 换行
+        text(
+            "crlf.txt",
+            EN.replace('\n', "\r\n").into_bytes(),
+            "UTF-8",
+            DetectedBy::Valid,
+            EN,
+        ),
+        text(
+            "cr.txt",
+            EN.replace('\n', "\r").into_bytes(),
+            "UTF-8",
+            DetectedBy::Valid,
+            EN,
+        ),
+        text(
+            "mixed-newlines.txt",
+            b"one\r\ntwo\nthree\rfour\n".to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            "one\ntwo\nthree\nfour\n",
+        ),
+        // 分段
+        text(
+            "long-line.txt",
+            long_line().into_bytes(),
+            "UTF-8",
+            DetectedBy::Valid,
+            &long_line(),
+        ),
+        text(
+            "novel.txt",
+            novel().into_bytes(),
+            "UTF-8",
+            DetectedBy::Valid,
+            &novel(),
+        ),
+        text("empty.txt", vec![], "UTF-8", DetectedBy::Valid, ""),
+        // 文件里声明的编码
+        text(
+            "feed.xml",
+            declared_xml(),
+            "GBK",
+            DetectedBy::Declared,
+            &declared_xml_text(),
+        ),
+        // 不在计划里的扩展名，内容是文字就当 txt
+        text(
+            "server.log",
+            b"2026-11-27 10:00:01 start\n2026-11-27 10:00:02 ready\n".to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            "2026-11-27 10:00:01 start\n2026-11-27 10:00:02 ready\n",
+        ),
+        text(
+            "config.json",
+            "{\n  \"name\": \"示例\",\n  \"size\": 3\n}\n"
+                .as_bytes()
+                .to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            "{\n  \"name\": \"示例\",\n  \"size\": 3\n}\n",
+        ),
+        text(
+            "notes",
+            "没有扩展名的笔记。\n\n第二段。\n".as_bytes().to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            "没有扩展名的笔记。\n\n第二段。\n",
+        ),
+        // 读不了的
+        err("binary.bin", binary(), "not_text"),
+        err("binary.txt", binary(), "not_text"),
+        err("garbled.txt", garbled(), "unknown_encoding"),
+        // 别的引擎的
+        err(
+            "page.html",
+            b"<!DOCTYPE html>\n<html><head><title>t</title></head><body><p>hi</p></body></html>\n"
+                .to_vec(),
+            "other_engine",
+        ),
+        err(
+            "sniff-html",
+            b"  <!doctype html>\n<html><body>hi</body></html>\n".to_vec(),
+            "other_engine",
+        ),
+        err(
+            "table.csv",
+            "书名,作者\n河流,张三\n".as_bytes().to_vec(),
+            "other_engine",
+        ),
+        err(
+            "paper.pdf",
+            b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n".to_vec(),
+            "other_engine",
+        ),
+        err(
+            "sniff-pdf",
+            b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n".to_vec(),
+            "other_engine",
+        ),
+        err(
+            "report.docx",
+            b"PK\x03\x04\x14\x00\x00\x00\x08\x00word/document.xml".to_vec(),
+            "other_engine",
+        ),
+        err("photo.png", binary(), "other_engine"),
+    ];
+    // 以后的 Phase 读的格式
+    out.push(Sample {
+        name: "notes.md",
+        bytes: MARKDOWN.as_bytes().to_vec(),
+        expect: Expect {
+            format: Some(Format::Markdown),
+            encoding: Some("UTF-8"),
+            by: Some(DetectedBy::Valid),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "plain.md",
+        bytes: "没有标题的 Markdown。\n\n第二段，有一个[链接](https://example.com)。\n"
+            .as_bytes()
+            .to_vec(),
+        expect: Expect {
+            format: Some(Format::Markdown),
+            encoding: Some("UTF-8"),
+            by: Some(DetectedBy::Valid),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "movie.srt",
+        bytes: SRT.replace('\n', "\r\n").into_bytes(),
+        expect: Expect {
+            format: Some(Format::Subtitles),
+            encoding: Some("UTF-8"),
+            by: Some(DetectedBy::Valid),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "talk.vtt",
+        bytes: VTT.as_bytes().to_vec(),
+        expect: Expect {
+            format: Some(Format::Subtitles),
+            encoding: Some("UTF-8"),
+            by: Some(DetectedBy::Valid),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "gbk.srt",
+        bytes: legacy(GBK, SRT_SHORT),
+        expect: Expect {
+            format: Some(Format::Subtitles),
+            encoding: Some("GBK"),
+            by: Some(DetectedBy::Guess),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "hello.rtf",
+        bytes: RTF.as_bytes().to_vec(),
+        expect: Expect {
+            format: Some(Format::Rtf),
+            text: Some("Hello RTF.\n中文测试\n中文。\n".into()),
+            ..Expect::default()
+        },
+    });
+    out.push(Sample {
+        name: "sniff-epub",
+        bytes: epub_stub(),
+        expect: Expect {
+            format: Some(Format::Epub),
+            ..Expect::default()
+        },
+    });
+    out
+}
+
+/// 把全部样本写进 `dir`，交回写了哪些文件。
+pub fn write_all(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let mut paths = vec![];
+    for s in generate() {
+        let p = dir.join(s.name);
+        std::fs::write(&p, &s.bytes)?;
+        paths.push(p);
+    }
+    Ok(paths)
+}
+
+pub const MARKDOWN: &str = "---\ntitle: 读书笔记\ndate: 2026-11-27\ntags: [阅读, 笔记]\nauthor: \"某人\"\n---\n\n# 第一章 读书\n\n开头的一段话，说明这份笔记写什么。\n\n## 一、背景\n\n背景的第一段。\n这一段有两行。\n\n背景的第二段，有**粗体**和`代码`。\n\n```rust\n# 这不是标题\nfn main() {}\n```\n\n| 书名 | 作者 |\n| --- | --- |\n| 河流 | 张三 |\n| 山城 | 李四 |\n\n- 第一项\n- 第二项\n  - 嵌套的一项\n\n> 引用的一句话。\n\nSetext 一级标题\n===============\n\nSetext 下的一段。\n\nSetext 二级标题\n---------------\n\n最后一段。\n";
+
+pub const SRT: &str = "1\n00:00:01,000 --> 00:00:04,000\n<i>河水在三月里涨起来。</i>\n\n2\n00:00:04,500 --> 00:00:07,250\n{\\an8}岸边的柳树\n刚冒出新芽。\n\n3\n00:01:02,000 --> 00:01:05,000\n<b>我</b>沿着河堤往北走。\n\n4\n01:02:03,400 --> 01:02:06,100\n远处传来几声汽笛。\n";
+
+pub const SRT_SHORT: &str = "1\n00:00:01,000 --> 00:00:03,000\n镇上的人说，今年的雨来得早。\n\n2\n00:00:03,500 --> 00:00:06,000\n桥下有人在洗衣服。\n";
+
+pub const VTT: &str = "WEBVTT - 讲座字幕\n\nNOTE 这是一条注释，\n不算字幕。\n\n00:01.000 --> 00:04.000\n<v 主讲人>欢迎大家来听讲座。\n\nintro-2\n00:00:04.500 --> 00:00:08.000 align:start position:10%\n今天讲<c.yellow>编码</c>的事。\n\n00:00:09.000 --> 00:00:12.000\n第一件事：<b>先看 BOM</b>。\n";
+
+/// 手写的最小 RTF：英文、`\'xx`（GBK 代码页 936）、`\uN`。
+pub const RTF: &str = "{\\rtf1\\ansi\\ansicpg936\\deff0{\\fonttbl{\\f0\\fnil\\fcharset134 STSong;}}\n\\f0\\fs24 Hello RTF.\\par\n\\'d6\\'d0\\'ce\\'c4\\'b2\\'e2\\'ca\\'d4\\par\n\\u20013?\\u25991?\\'a1\\'a3\\par\n}\n";
+
+fn text(
+    name: &'static str,
+    bytes: Vec<u8>,
+    encoding: &'static str,
+    by: DetectedBy,
+    expect: &str,
+) -> Sample {
+    Sample {
+        name,
+        bytes,
+        expect: Expect {
+            format: Some(Format::Text),
+            encoding: Some(encoding),
+            by: Some(by),
+            text: Some(expect.to_string()),
+            ..Expect::default()
+        },
+    }
+}
+
+fn err(name: &'static str, bytes: Vec<u8>, kind: &'static str) -> Sample {
+    Sample {
+        name,
+        bytes,
+        expect: Expect {
+            error: Some(kind),
+            ..Expect::default()
+        },
+    }
+}
+
+fn utf16(s: &str, le: bool, bom: bool) -> Vec<u8> {
+    let mut out = vec![];
+    let units = bom
+        .then_some(0xFEFF_u16)
+        .into_iter()
+        .chain(s.encode_utf16());
+    for u in units {
+        out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+    }
+    out
+}
+
+fn legacy(enc: &'static Enc, s: &str) -> Vec<u8> {
+    let (bytes, _, unmappable) = enc.encode(s);
+    assert!(!unmappable, "{} 编不了样本里的某个字", enc.name());
+    bytes.into_owned()
+}
+
+/// 一行很长、没有换行的中文（网文常见），约 6000 字。
+fn long_line() -> String {
+    let mut s: String = (1..=200)
+        .map(|i| format!("第{i}句话写的是河边的风景，风从北边吹过来。"))
+        .collect();
+    s.push('\n');
+    s
+}
+
+/// 一行一段、没有空行的小说，约 3000 字。
+fn novel() -> String {
+    (1..=60)
+        .map(|i| {
+            format!("　　第{i}段：天色渐渐暗下来，街上的灯一盏一盏亮了，卖菜的人收起摊子往家走。\n")
+        })
+        .collect()
+}
+
+fn declared_xml_text() -> String {
+    "<?xml version=\"1.0\" encoding=\"gb2312\"?>\n<rss><channel><title>镇上的新闻</title>\n<item>今年的雨来得早。</item></channel></rss>\n".to_string()
+}
+
+fn declared_xml() -> Vec<u8> {
+    legacy(GBK, &declared_xml_text())
+}
+
+/// 像 PNG 的二进制：文件头加一串 0。
+fn binary() -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+    b.extend((0..2000u32).map(|i| if i % 3 == 0 { 0 } else { (i % 251) as u8 }));
+    b
+}
+
+/// 不是 UTF-8、哪种编码都解不对：高位字节里夹一个 NUL（不到 1%，不算二进制）。
+fn garbled() -> Vec<u8> {
+    let mut b: Vec<u8> = (0..400u32).map(|i| 0x80 + ((i * 37) % 128) as u8).collect();
+    b[200] = 0;
+    b
+}
+
+/// 只够认格式的 EPUB 开头：zip 的第一项是不压缩的 `mimetype`。v0.3 换成完整的样本。
+fn epub_stub() -> Vec<u8> {
+    let mut b = b"PK\x03\x04\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    b.extend_from_slice(&20u32.to_le_bytes());
+    b.extend_from_slice(&20u32.to_le_bytes());
+    b.extend_from_slice(&8u16.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(b"mimetypeapplication/epub+zip");
+    b
+}

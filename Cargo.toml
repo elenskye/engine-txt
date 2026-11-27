@@ -1,10 +1,28 @@
 [package]
 name = "engine-txt"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Peck、Pith、Pomelo 共用的纯文本引擎：txt、Markdown、EPUB、RTF、字幕"
 license = "UNLICENSED"
 publish = false
 
+[features]
+# 现拼全部生成样本（`samples::generate()`），测试和 `examples/samples` 用。
+samples = []
+
 [dependencies]
+chardetng = "^1.0.0"
+encoding_rs = "^0.8.35"
+serde = { version = "^1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "^1.0.154"
+
+[[example]]
+name = "samples"
+required-features = ["samples"]
+
+[[test]]
+name = "samples"
+required-features = ["samples"]
