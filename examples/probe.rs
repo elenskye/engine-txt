@@ -1,4 +1,4 @@
-//! 把一个目录（默认 `local/`）下的真实文件逐个列一遍，给人看：
+//! 把一个目录（默认 `local/`）下的真实文件逐个读一遍，打印格式、编码、单元数、行数，给人看：
 //! `cargo run --example probe -- [目录]`
 
 use std::path::{Path, PathBuf};
@@ -12,10 +12,27 @@ fn main() {
     let mut files = vec![];
     walk(&root, &mut files);
     files.sort();
+    println!("| 文件 | 格式 | 编码 | 单元 | 行 | 字数 |\n| --- | --- | --- | --- | --- | --- |");
     for f in files {
         let rel = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
-        let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-        println!("{rel}\t{size} 字节");
+        match engine_txt::open(&f, &engine_txt::Options::default()) {
+            Ok(doc) => {
+                let enc = doc
+                    .meta
+                    .encoding
+                    .as_ref()
+                    .map(|e| e.label())
+                    .unwrap_or_default();
+                println!(
+                    "| {rel} | {} | {enc} | {} | {} | {} |",
+                    doc.format.label(),
+                    doc.units.len(),
+                    doc.meta.lines,
+                    doc.chars()
+                );
+            }
+            Err(e) => println!("| {rel} | 读不了：{e}（{}） | | | | |", e.kind()),
+        }
     }
 }
 

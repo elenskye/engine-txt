@@ -83,20 +83,26 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 ## 3. 各格式的细节
 
-### 3.1 txt：编码识别
+### 3.1 txt：编码识别（v0.2 Phase 2 定稿，`src/encoding.rs`）
 
-按这个顺序，第一个成立的就用：
+按这个顺序，第一个成立的就用（`DetectedBy` 记着是哪一步）：
 
-1. 调用方给了 `encoding` → 照它解。
-2. 有 BOM（UTF-8、UTF-16 LE / BE）→ 照 BOM。
-3. 整份是合法 UTF-8 → UTF-8。
-4. 没有 BOM 的 UTF-16：偶数位或奇数位的 0 字节超过三成 → 按对应字节序。
-5. `chardetng` 在 GBK（按 GB18030 解）、Big5、Shift_JIS、Windows-1252 等里面猜，`guessed = true`；猜出来解码后替换符超过 1% 或含 NUL → `unknown_encoding`。
+1. 调用方给了 `encoding`（WHATWG 编码名）→ 照它解（`given`）；不认识的名字、encoding_rs 不支持的（HZ、ISO-2022-KR）报 `BadEncodingName`（`bad_args`）。和它一致的 BOM 去掉。
+2. 有 BOM（UTF-8、UTF-16 LE / BE）→ 照 BOM（`bom`）。
+3. **没有 BOM 的 UTF-16**（`pattern`）：前 16 KB 按两种字节序各读一遍，九成以上是常见码位（ASCII、Latin、希腊、西里尔、标点、中日韩、全角），且「锚点」占 2% 以上——锚点是高字节为 0 的 ASCII（换行、空格、英文）和最常见的中文标点（，。、：？！；）。只有一种字节序过关就用它。
+   - 为什么不只看 0 字节：纯中文的 UTF-16 几乎没有 0 字节（真实样本 110 字节里只有 2 个）。为什么不只看「像不像汉字」：GBK、Big5、Latin 的字节按 UTF-16 读，大多也落在汉字区；锚点要 0、0x01、0x02、0xFF 这样的字节才拼得出来，旧编码的文字里几乎没有。
+   - 要在二进制判定和 UTF-8 之前：英文多的 UTF-16 满是 0 字节，又是合法的 UTF-8。
+4. 二进制：前 16 KB 里 NUL 超过 1% → `not_text`。
+5. 整份是合法 UTF-8 → UTF-8（`valid`）；只有 7 位字节、带 ESC 的，chardetng 认成 ISO-2022-JP 就按它。
+6. XML 开头声明了编码（`<?xml … encoding="gb2312"?>`）→ 照声明（`declared`），替换符超过 1% 就往下走。
+7. `chardetng` 猜（`guess`，喂前 1 MB）：GBK（按 GB18030 解）、Big5、Shift_JIS、EUC-KR、Windows-125x 等；解出来替换符超过 1% 或含 NUL → `unknown_encoding`。
 
-- 先看是不是二进制：前 8 KB 里 NUL 超过 1%（且不是 UTF-16）→ `not_text`。
-- 统一换行（`\r\n`、`\r` → `\n`），去掉开头的 BOM；其余一个字不改。
-- 段：空行分段，记起止行。一行很长、整份没有空行的（网文常见），每 2000 字按句号切一段，行号不变。
-- 和 Pith 的差别：Pith 不是 UTF-8 时直接当 GB18030，Big5 会成乱码；本引擎先猜。和 Pomelo 的差别：Pomelo 不认 GBK，本引擎认。都写进 v0.2 的对照记录。
+- `guessed()` = `pattern` 或 `guess`。`replaced` 记着解不出、换成 U+FFFD 的字数（指定的编码不对时照样交回，模型看得到）。
+- 统一换行（`\r\n`、`\r` → `\n`），去掉开头的 BOM；其余一个字不改。原文的换行记在 `meta.newline`。
+- 不支持 HZ（`~{…~}` 的 7 位编码，Usenet 年代的）：它是合法的 ASCII，按 UTF-8 原样交回。
+- **段**（`src/text.rs`）：空行（只有空白，含全角空格）分段，记起止行。一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的（网文常见）在 2000 字以内找最后一个句末（。！？；… 和后面的引号、括号；英文句号要跟空白）切，找不到才在第 2000 字处硬切。切出来的每块都是原文里连续的一段，行号照原文。
+- 速度：20 MB 的 GBK 小说（23 万行）release 下 0.5 秒，内存约 126 MB。
+- 和 Pith、Pomelo 旧 `decode` 的对照见 `docs/compare-decode.md`。
 
 ### 3.2 Markdown：按标题切块
 
@@ -169,7 +175,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 ## 6. 样本和真实文件
 
 - **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB 3 / EPUB 2（v0.3，照 Pith `fixture.rs` 现拼，加页码表、注释、字体混淆、加密正文各一份）。
-- **真实文件**（`local/`，不进 Git，测试用环境变量指过去，没有就跳过）：GBK、Big5、UTF-16 的 txt 各几份；中文、英文、带页码表的 EPUB 各一两本（Pith 本机的 `local/wealth-of-nations/` 两本可以先复制过来）；几份真实的 Markdown 笔记和字幕。
+- **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过）：`local/txt/chardet/` 是 chardet 测试集里的 26 份真实文字（Big5、GB18030、GBK、HZ、UTF-16、UTF-8、Shift_JIS、CP932；github.com/chardet/test-data，版权归原发布者），`tests/real_files.rs` 拿目录名的编码强制解一遍逐字比；另要 GBK、Big5、UTF-16 的 txt 各几份；中文、英文、带页码表的 EPUB 各一两本（Pith 本机的 `local/wealth-of-nations/` 两本可以先复制过来）；几份真实的 Markdown 笔记和字幕。
 - 批量核对：`examples/probe`（或命令行 `engine-txt call txt_info`）把 `local/` 下每份文件读一遍，打印格式、编码、单元数、目录项数、页码来源，人看一遍。
 
 ## 7. Mac 专属
@@ -182,4 +188,4 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
 - RTF 用 `textutil` 还是 AppKit 的 `NSAttributedString`（进程内，不起子进程，但要带 objc2-app-kit）：v0.2 Phase 4 实测两种速度再定；纯 Rust 的 RTF 解析库能做到跨平台，但中文 RTF（`\'xx` 加代码页）的覆盖要先验。
 - 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
-- 超长单行文本按句号切段的阈值（暂定 2000 字）：v0.2 用真实网文核对。
+- 超长段落切段的阈值（2000 字）和「行首两个全角空格是不是新段」：v0.2 Phase 6 用真实网文核对（现在没有空行的小说按整行装成 2000 字一块，不按行首缩进分段）。

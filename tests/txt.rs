@@ -1,0 +1,191 @@
+//! 纯文本：每份生成样本的格式、编码、文字、分段和行号（v0.2 Phase 2）。
+
+use engine_txt::samples::{self, Sample};
+use engine_txt::{Format, Loc, Options};
+
+fn read(s: &Sample) -> Result<engine_txt::Document, engine_txt::Error> {
+    engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default())
+}
+
+#[test]
+fn every_sample_reads_as_expected() {
+    for s in samples::generate() {
+        let got = read(&s);
+        if let Some(kind) = s.expect.error {
+            let err = got.expect_err(s.name);
+            assert_eq!(err.kind(), kind, "{}：{err}", s.name);
+            continue;
+        }
+        let want = s.expect.format.unwrap();
+        // 编码：所有文字类样本都先核对解码。
+        if let Some(name) = s.expect.encoding {
+            let d =
+                engine_txt::decode(&s.bytes, None).unwrap_or_else(|e| panic!("{}：{e}", s.name));
+            assert_eq!(d.encoding.name, name, "{} 的编码", s.name);
+            assert_eq!(Some(d.encoding.by), s.expect.by, "{} 的认法", s.name);
+            if want == Format::Text {
+                assert_eq!(Some(&d.text), s.expect.text.as_ref(), "{} 的文字", s.name);
+            }
+        }
+        match want {
+            Format::Text => {
+                let doc = got.unwrap_or_else(|e| panic!("{}：{e}", s.name));
+                assert_eq!(doc.format, Format::Text);
+                let enc = doc.meta.encoding.as_ref().unwrap();
+                assert_eq!(Some(enc.name.as_str()), s.expect.encoding, "{}", s.name);
+                assert_eq!(doc.meta.bytes, s.bytes.len() as u64);
+                check_units(&s, &doc);
+            }
+            // 下一个阶段才读的格式，现在报 unsupported。
+            _ => assert_eq!(got.expect_err(s.name).kind(), "unsupported", "{}", s.name),
+        }
+    }
+}
+
+/// 单元按原文顺序、行号递增不重叠，每个单元的文字就在它说的那几行里。
+fn check_units(s: &Sample, doc: &engine_txt::Document) {
+    let text = s.expect.text.as_ref().unwrap();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut prev_last = 0;
+    for u in &doc.units {
+        let Loc::Lines { first, last } = u.loc else {
+            panic!("{} 的位置不是行号", s.name)
+        };
+        assert!(first >= prev_last && first <= last, "{} 的行号乱了", s.name);
+        assert!(first > prev_last || last == first, "{} 的行号重叠", s.name);
+        prev_last = last;
+        let span = lines[first as usize - 1..last as usize].join("\n");
+        assert!(
+            span.contains(&u.text),
+            "{} 第 {first}–{last} 行里没有这段",
+            s.name
+        );
+        assert!(!u.text.trim().is_empty());
+    }
+    assert_eq!(
+        doc.meta.lines as usize,
+        if text.is_empty() {
+            0
+        } else {
+            lines.len() - usize::from(text.ends_with('\n'))
+        }
+    );
+}
+
+#[test]
+fn paragraph_counts() {
+    let all = samples::generate();
+    let count = |name: &str| {
+        read(all.iter().find(|s| s.name == name).unwrap())
+            .unwrap()
+            .units
+            .len()
+    };
+    assert_eq!(count("utf8.txt"), 4);
+    assert_eq!(count("big5.txt"), 3);
+    assert_eq!(count("empty.txt"), 0);
+    // 没有空行的小说：60 行约 3000 字，按整行装成两块。
+    assert_eq!(count("novel.txt"), 2);
+    // 一行约 6000 字：按句末切成 3–4 块。
+    assert!((3..=4).contains(&count("long-line.txt")));
+}
+
+#[test]
+fn newline_style_is_recorded() {
+    use engine_txt::Newline;
+    let all = samples::generate();
+    let nl = |name: &str| {
+        read(all.iter().find(|s| s.name == name).unwrap())
+            .unwrap()
+            .meta
+            .newline
+    };
+    assert_eq!(nl("utf8.txt"), Some(Newline::Lf));
+    assert_eq!(nl("crlf.txt"), Some(Newline::Crlf));
+    assert_eq!(nl("cr.txt"), Some(Newline::Cr));
+    assert_eq!(nl("mixed-newlines.txt"), Some(Newline::Mixed));
+    assert_eq!(nl("empty.txt"), None);
+}
+
+#[test]
+fn locate_narrows_to_the_line_of_a_hit() {
+    let all = samples::generate();
+    let doc = read(all.iter().find(|s| s.name == "novel.txt").unwrap()).unwrap();
+    let u = &doc.units[0];
+    let at = u.text.find("第7段").unwrap();
+    assert_eq!(
+        u.locate(at..at + "第7段".len()),
+        Loc::Lines { first: 7, last: 7 }
+    );
+    assert_eq!(u.locate(at..at + "第7段".len()).label(), "第 7 行");
+}
+
+#[test]
+fn forced_encoding() {
+    let all = samples::generate();
+    let big5 = all.iter().find(|s| s.name == "big5.txt").unwrap();
+    let opts = Options {
+        encoding: Some("big5".into()),
+        ..Options::default()
+    };
+    let doc = engine_txt::from_bytes(&big5.bytes, Some("big5.txt"), &opts).unwrap();
+    assert_eq!(doc.meta.encoding.unwrap().label(), "Big5（指定）");
+    let bad = Options {
+        encoding: Some("nope".into()),
+        ..Options::default()
+    };
+    assert_eq!(
+        engine_txt::from_bytes(&big5.bytes, Some("big5.txt"), &bad)
+            .unwrap_err()
+            .kind(),
+        "bad_args"
+    );
+}
+
+#[test]
+fn open_reads_files_on_disk() {
+    let dir = std::env::temp_dir().join(format!("engine-txt-open-{}", std::process::id()));
+    samples::write_all(&dir).unwrap();
+    let doc = engine_txt::open(dir.join("gbk.txt"), &Options::default()).unwrap();
+    assert_eq!(doc.meta.encoding.unwrap().label(), "GBK（猜的）");
+    assert_eq!(
+        engine_txt::open(dir.join("missing.txt"), &Options::default())
+            .unwrap_err()
+            .to_string(),
+        "找不到这个文件。"
+    );
+    assert_eq!(
+        engine_txt::open(&dir, &Options::default())
+            .unwrap_err()
+            .kind(),
+        "not_text"
+    );
+    let small = Options {
+        max_bytes: 10,
+        ..Options::default()
+    };
+    assert_eq!(
+        engine_txt::open(dir.join("utf8.txt"), &small)
+            .unwrap_err()
+            .kind(),
+        "too_large"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn json_shape_for_apps() {
+    let all = samples::generate();
+    let doc = read(all.iter().find(|s| s.name == "utf8.txt").unwrap()).unwrap();
+    let v = serde_json::to_value(&doc).unwrap();
+    assert_eq!(v["format"], "text");
+    assert_eq!(
+        v["meta"]["encoding"],
+        serde_json::json!({ "name": "UTF-8", "by": "valid", "bom": false, "replaced": 0 })
+    );
+    assert_eq!(
+        v["units"][0]["loc"],
+        serde_json::json!({ "kind": "lines", "first": 1, "last": 1 })
+    );
+    assert_eq!(v["units"][0]["text"], "第一章　春天的河");
+}

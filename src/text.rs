@@ -1,0 +1,254 @@
+//! 纯文本：空行分段，位置是行号（`docs/design.md` §3.1）。
+//!
+//! 一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的
+//! （网文常见）按句末切，找不到句末才硬切。切出来的每块都是原文的一段连续文字，行号照原文。
+
+use crate::{Cancel, Document, Error, Format, Loc, Meta, Options, Unit, UnitKind, encoding};
+
+/// 一个单元最多多少字（超过就切）。
+pub(crate) const LONG: usize = 2000;
+
+pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
+    opts.cancel.check()?;
+    let d = encoding::decode(bytes, opts.encoding.as_deref())?;
+    opts.cancel.check()?;
+    let units = paragraphs(&d.text, &opts.cancel)?;
+    let meta = Meta {
+        encoding: Some(d.encoding),
+        newline: d.newline,
+        bytes: bytes.len() as u64,
+        lines: line_count(&d.text),
+        ..Meta::default()
+    };
+    Ok(Document {
+        format: Format::Text,
+        meta,
+        outline: vec![],
+        units,
+    })
+}
+
+/// 行数：文末的换行不另算一行。
+pub(crate) fn line_count(text: &str) -> u32 {
+    if text.is_empty() {
+        return 0;
+    }
+    let n = text.bytes().filter(|b| *b == b'\n').count() as u32;
+    if text.ends_with('\n') { n } else { n + 1 }
+}
+
+fn blank(line: &str) -> bool {
+    line.chars().all(char::is_whitespace)
+}
+
+/// 空行分段；每段记起止行。
+pub(crate) fn paragraphs(text: &str, cancel: &Cancel) -> Result<Vec<Unit>, Error> {
+    let mut units = vec![];
+    // 当前这一段：起点字节、起始行、终点字节
+    let mut current: Option<(usize, u32, usize)> = None;
+    let mut pos = 0;
+    for (i, line) in text.split('\n').enumerate() {
+        if i % 1024 == 0 {
+            cancel.check()?;
+        }
+        let line_no = i as u32 + 1;
+        let (start, end) = (pos, pos + line.len());
+        pos = end + 1;
+        if blank(line) {
+            if let Some((s, first, e)) = current.take() {
+                push_paragraph(&mut units, &text[s..e], first);
+            }
+        } else {
+            current = Some(match current {
+                Some((s, first, _)) => (s, first, end),
+                None => (start, line_no, end),
+            });
+        }
+    }
+    if let Some((s, first, e)) = current {
+        push_paragraph(&mut units, &text[s..e], first);
+    }
+    Ok(units)
+}
+
+fn unit(text: &str, first: u32) -> Unit {
+    let last = first + text.bytes().filter(|b| *b == b'\n').count() as u32;
+    Unit::new(Loc::Lines { first, last }, UnitKind::Paragraph, text)
+}
+
+fn push_paragraph(units: &mut Vec<Unit>, par: &str, first: u32) {
+    if par.chars().count() <= LONG {
+        units.push(unit(par, first));
+        return;
+    }
+    // 先按整行装，每块不超过 LONG 字。
+    let mut chunk: Option<(usize, u32, usize, usize)> = None; // 起点、起始行、终点、字数
+    let mut pos = 0;
+    for (i, line) in par.split('\n').enumerate() {
+        let line_no = first + i as u32;
+        let (start, end) = (pos, pos + line.len());
+        pos = end + 1;
+        let n = line.chars().count();
+        if n > LONG {
+            if let Some((s, f, e, _)) = chunk.take() {
+                units.push(unit(&par[s..e], f));
+            }
+            split_line(units, line, line_no);
+            continue;
+        }
+        chunk = match chunk {
+            Some((s, f, e, count)) if count + 1 + n > LONG => {
+                units.push(unit(&par[s..e], f));
+                Some((start, line_no, end, n))
+            }
+            Some((s, f, _, count)) => Some((s, f, end, count + 1 + n)),
+            None => Some((start, line_no, end, n)),
+        };
+    }
+    if let Some((s, f, e, _)) = chunk {
+        units.push(unit(&par[s..e], f));
+    }
+}
+
+/// 一行超过 LONG 字：在 LONG 字以内找最后一个句末切开，找不到就在第 LONG 字处切。
+fn split_line(units: &mut Vec<Unit>, line: &str, line_no: u32) {
+    let mut rest = line;
+    while rest.chars().count() > LONG {
+        let limit = rest
+            .char_indices()
+            .nth(LONG)
+            .map(|(i, _)| i)
+            .unwrap_or(rest.len());
+        let cut = last_sentence_end(&rest[..limit])
+            .filter(|c| *c > 0)
+            .unwrap_or(limit);
+        units.push(unit(&rest[..cut], line_no));
+        rest = &rest[cut..];
+    }
+    if !rest.is_empty() {
+        units.push(unit(rest, line_no));
+    }
+}
+
+/// 最后一个句末之后的字节位置：句末标点（和紧跟着的引号、括号、空白）之后。英文句号要后面跟空白才算。
+fn last_sentence_end(s: &str) -> Option<usize> {
+    const ENDS: &[char] = &['。', '！', '？', '；', '…', '!', '?', ';'];
+    const CLOSERS: &[char] = &['”', '’', '」', '』', '）', ')', '】', '》', '"', '\''];
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut best = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i].1;
+        let english_stop = c == '.' && chars.get(i + 1).is_some_and(|(_, n)| n.is_whitespace());
+        if ENDS.contains(&c) || english_stop {
+            let mut j = i + 1;
+            while j < chars.len() && (CLOSERS.contains(&chars[j].1) || ENDS.contains(&chars[j].1)) {
+                j += 1;
+            }
+            while j < chars.len() && chars[j].1.is_whitespace() {
+                j += 1;
+            }
+            best = Some(chars.get(j).map(|(b, _)| *b).unwrap_or(s.len()));
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(u: &Unit) -> (u32, u32) {
+        match u.loc {
+            Loc::Lines { first, last } => (first, last),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn blank_lines_split_paragraphs() {
+        let text = "\n第一段第一行\n第一段第二行\n\n\u{3000}\u{3000}\n第二段\n\n";
+        let units = paragraphs(text, &Cancel::new()).unwrap();
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[0].text, "第一段第一行\n第一段第二行");
+        assert_eq!(lines(&units[0]), (2, 3));
+        assert_eq!(units[1].text, "第二段");
+        assert_eq!(lines(&units[1]), (6, 6));
+        assert_eq!(line_count(text), 7);
+        assert_eq!(line_count("a"), 1);
+        assert_eq!(line_count(""), 0);
+    }
+
+    #[test]
+    fn long_paragraph_is_packed_by_lines() {
+        let line = "天色渐渐暗下来，街上的灯一盏一盏亮了。".repeat(5); // 95 字
+        let text: String = (0..60).map(|_| format!("{line}\n")).collect();
+        let units = paragraphs(&text, &Cancel::new()).unwrap();
+        assert!(units.len() > 1);
+        let mut next = 1;
+        for u in &units {
+            assert!(u.text.chars().count() <= LONG);
+            let (first, last) = lines(u);
+            assert_eq!(first, next);
+            next = last + 1;
+        }
+        assert_eq!(next, 61);
+        // 切开的块连起来就是原文。
+        let joined: Vec<&str> = units.iter().map(|u| u.text.as_str()).collect();
+        assert_eq!(format!("{}\n", joined.join("\n")), text);
+    }
+
+    #[test]
+    fn long_line_is_split_at_sentence_ends() {
+        let line: String = (1..=200)
+            .map(|i| format!("第{i}句话写的是河边的风景，风从北边吹过来。"))
+            .collect();
+        let units = paragraphs(&line, &Cancel::new()).unwrap();
+        assert!(units.len() >= 3);
+        for u in &units {
+            assert!(u.text.chars().count() <= LONG);
+            assert!(u.text.ends_with('。'));
+            assert_eq!(lines(u), (1, 1));
+        }
+        assert_eq!(
+            units.iter().map(|u| u.text.as_str()).collect::<String>(),
+            line
+        );
+    }
+
+    #[test]
+    fn long_line_without_sentence_ends_is_cut_hard() {
+        let line = "字".repeat(LONG * 2 + 10);
+        let units = paragraphs(&line, &Cancel::new()).unwrap();
+        assert_eq!(
+            units
+                .iter()
+                .map(|u| u.text.chars().count())
+                .collect::<Vec<_>>(),
+            vec![LONG, LONG, 10]
+        );
+    }
+
+    #[test]
+    fn english_stops_need_a_space() {
+        assert_eq!(last_sentence_end("Pi is 3.14 and e is 2.71"), None);
+        assert_eq!(
+            last_sentence_end("One. Two. Three"),
+            Some("One. Two. ".len())
+        );
+        assert_eq!(
+            last_sentence_end("他说：“好。”然后"),
+            Some("他说：“好。”".len())
+        );
+    }
+
+    #[test]
+    fn cancel_stops_splitting() {
+        let c = Cancel::new();
+        c.cancel();
+        assert_eq!(paragraphs("a\n\nb", &c), Err(Error::Cancelled));
+    }
+}

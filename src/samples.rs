@@ -247,7 +247,7 @@ pub fn generate() -> Vec<Sample> {
             b"PK\x03\x04\x14\x00\x00\x00\x08\x00word/document.xml".to_vec(),
             "other_engine",
         ),
-        err("photo.png", binary(), "other_engine"),
+        err("photo.png", png(), "other_engine"),
     ];
     // 以后的 Phase 读的格式
     out.push(Sample {
@@ -420,10 +420,17 @@ fn declared_xml() -> Vec<u8> {
     legacy(GBK, &declared_xml_text())
 }
 
-/// 像 PNG 的二进制：文件头加一串 0。
+/// 二进制：ELF 文件头加一串夹着 0 的字节。
 fn binary() -> Vec<u8> {
-    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+    let mut b = b"\x7fELF\x02\x01\x01\x00".to_vec();
     b.extend((0..2000u32).map(|i| if i % 3 == 0 { 0 } else { (i % 251) as u8 }));
+    b
+}
+
+/// PNG 文件头加一串 0。
+fn png() -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+    b.extend(std::iter::repeat_n(0u8, 64));
     b
 }
 

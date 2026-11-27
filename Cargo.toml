@@ -26,3 +26,11 @@ required-features = ["samples"]
 [[test]]
 name = "samples"
 required-features = ["samples"]
+
+[[test]]
+name = "txt"
+required-features = ["samples"]
+
+[[test]]
+name = "legacy"
+required-features = ["samples"]

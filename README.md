@@ -2,11 +2,26 @@
 
 Peck、Pith、Pomelo 共用的纯文本引擎（Rust 库）：读 txt（猜编码，GBK、Big5 不乱码）、Markdown、EPUB、RTF、字幕 srt / vtt，交回带位置的文字、目录和元数据，并提供统一的 `txt_find`。只读不写；本机的 HTML 文件交给 engine-web。
 
-> 现在是 **v0.1.0**：只有计划和骨架，还没有可用的接口。下一步 v0.2.0（txt、Markdown、字幕、RTF + 工具包和 find），之后 v0.3.0 EPUB。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`。
+> 现在是 **v0.2.0 在做**（还没打 tag）：Phase 1、2 完成，能读 txt（认编码、分段、行号）；Markdown、字幕、RTF、工具包和 find 在后面的 Phase。之后 v0.3.0 EPUB。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`。
+
+## 现在能用的
+
+```rust
+let doc = engine_txt::open("小说.txt", &engine_txt::Options::default())?;
+doc.meta.encoding;            // GBK（猜的）、Big5、UTF-16LE（有 BOM）……
+for unit in &doc.units {
+    println!("{}：{}", unit.loc.label(), unit.text);   // 第 12–14 行：……
+}
+let d = engine_txt::decode(&bytes, None)?;             // 只要解码
+engine_txt::detect(Some("page.html"), &bytes);       // Err(OtherEngine(Html))：交给 engine-web
+```
+
+- **txt 和别的文字文件**（`.log`、`.json`、`.py`、没扩展名的……，`decisions/0003`）：编码识别（指定 → BOM → 没有 BOM 的 UTF-16 → 合法 UTF-8 → XML 声明 → 猜 GBK、Big5、Shift_JIS 等），统一换行，空行分段、超过 2000 字切开，位置是行号。
+- **转交**：HTML、PDF、Word、表格（含 CSV）、幻灯片、图片报 `other_engine`，指到对应引擎的工具。
 
 ## 能做什么（计划）
 
-- **txt**：编码识别（BOM → UTF-8 → 无 BOM 的 UTF-16 → 猜 GBK、Big5 等），按空行分段，位置是行号。
+- **txt**：见上。
 - **Markdown**：标题路径、本节第几段、front matter、代码块、表格、目录。
 - **EPUB**（v0.3）：目录、页码表、段落和段内分页点、注释引用；位置是章、段落号、纸书页码。
 - **字幕**：srt、vtt，按序号或时间段取。
@@ -29,5 +44,15 @@ engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.2.0" }
 ```bash
 ./scripts/check.sh
 ```
+
+```bash
+cargo run --example samples --features samples
+```
+
+```bash
+ENGINE_TXT_LOCAL=$PWD/local cargo test --features samples --test real_files --test legacy -- --nocapture
+```
+
+第二条把生成样本写进 `samples/out/`；第三条读 `local/` 下的真实副本（不进 Git），没有就跳过。
 
 规则见 `CLAUDE.md`（Codex 读 `AGENTS.md`，是同一份）。

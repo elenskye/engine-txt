@@ -2,16 +2,32 @@
 //!
 //! 读 txt（猜编码）、Markdown、EPUB、RTF、字幕 srt / vtt，交回带位置的文字、目录和元数据，
 //! 并提供统一的 `txt_find`。只读不写。接口见 `docs/design.md`。
+//!
+//! ```no_run
+//! let doc = engine_txt::open("小说.txt", &engine_txt::Options::default())?;
+//! println!("{}，{} 段", doc.meta.encoding.as_ref().unwrap().label(), doc.units.len());
+//! for unit in &doc.units {
+//!     println!("{}：{}", unit.loc.label(), unit.text);
+//! }
+//! # Ok::<(), engine_txt::Error>(())
+//! ```
 
 mod cancel;
+mod detect;
+mod encoding;
 mod error;
 mod loc;
+mod text;
 mod types;
 
 #[cfg(feature = "samples")]
 pub mod samples;
 
+use std::path::Path;
+
 pub use cancel::{Cancel, Cancelled, Source};
+pub use detect::detect;
+pub use encoding::{Decoded, decode};
 pub use error::{Error, OtherFormat};
 pub use loc::{Loc, timestamp};
 pub use types::{
@@ -22,10 +38,65 @@ pub use types::{
 /// 引擎版本，和 `Cargo.toml` 一致。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// 读一个文件。格式按扩展名认，认不出再看开头（`detect`）。
+pub fn open(path: impl AsRef<Path>, opts: &Options) -> Result<Document, Error> {
+    let path = path.as_ref();
+    let meta = std::fs::metadata(path)?;
+    if meta.is_dir() {
+        return Err(Error::NotText);
+    }
+    if meta.len() > opts.max_bytes {
+        return Err(Error::TooLarge {
+            limit: opts.max_bytes,
+        });
+    }
+    opts.cancel.check()?;
+    let bytes = std::fs::read(path)?;
+    from_bytes(&bytes, path.file_name().and_then(|n| n.to_str()), opts)
+}
+
+/// 读内存里的字节。`name` 是文件名（带扩展名），用来认格式；没有就只看开头。
+pub fn from_bytes(bytes: &[u8], name: Option<&str>, opts: &Options) -> Result<Document, Error> {
+    if bytes.len() as u64 > opts.max_bytes {
+        return Err(Error::TooLarge {
+            limit: opts.max_bytes,
+        });
+    }
+    match detect(name, bytes)? {
+        Format::Text => text::read(bytes, opts),
+        Format::Epub => Err(Error::Unsupported("EPUB 要到 v0.3 才能读")),
+        _ => Err(Error::Unsupported("Markdown、字幕、RTF 这一版还读不了")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(super::VERSION, "0.2.0");
+        assert_eq!(VERSION, "0.2.0");
+    }
+
+    #[test]
+    fn size_limit() {
+        let opts = Options {
+            max_bytes: 4,
+            ..Options::default()
+        };
+        assert_eq!(
+            from_bytes(b"12345", Some("a.txt"), &opts).unwrap_err(),
+            Error::TooLarge { limit: 4 }
+        );
+    }
+
+    #[test]
+    fn cancelled_before_reading() {
+        let opts = Options::default();
+        opts.cancel.cancel();
+        assert_eq!(
+            from_bytes(b"abc", Some("a.txt"), &opts).unwrap_err(),
+            Error::Cancelled
+        );
     }
 }

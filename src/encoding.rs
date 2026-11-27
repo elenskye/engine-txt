@@ -1,0 +1,449 @@
+//! 编码识别和解码（`docs/design.md` §3.1）。
+//!
+//! 顺序：指定 → BOM → 没有 BOM 的 UTF-16 → 二进制判定 → 合法 UTF-8（含 7 位的 ISO-2022-JP）
+//! → XML 声明的编码 → chardetng 猜。解完统一换行、去掉开头的 BOM，别的一个字不改。
+
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
+use encoding_rs::{Encoding as Enc, ISO_2022_JP, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
+
+use crate::{DetectedBy, Encoding, Error, Newline};
+
+/// 看前多少字节判断二进制、UTF-16。
+const SNIFF: usize = 16 * 1024;
+/// 交给 chardetng 猜的最多字节。
+const GUESS_FEED: usize = 1024 * 1024;
+
+/// 解出来的文字。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoded {
+    /// 统一成 `\n`、去掉开头 BOM 的文字。
+    pub text: String,
+    pub encoding: Encoding,
+    /// 原文用的换行；没有换行是 `None`。
+    pub newline: Option<Newline>,
+}
+
+/// 把字节解成文字。`encoding` 是 WHATWG 的编码名（`gbk`、`big5`、`utf-16le`……），`None` 就自己认。
+///
+/// 自己认的编码解出来替换符超过 1% 或含 NUL，报 `UnknownEncoding`；指定的照样交回，`replaced` 记着解不出的字数。
+pub fn decode(bytes: &[u8], encoding: Option<&str>) -> Result<Decoded, Error> {
+    let (raw, encoding) = detect_and_decode(bytes, encoding)?;
+    let (text, newline) = unify_newlines(&raw);
+    Ok(Decoded {
+        text,
+        encoding,
+        newline,
+    })
+}
+
+fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encoding), Error> {
+    // 1. 指定
+    if let Some(label) = given.map(str::trim).filter(|l| !l.is_empty()) {
+        let enc = Enc::for_label(label.as_bytes())
+            .filter(|e| *e != REPLACEMENT)
+            .ok_or_else(|| Error::BadEncodingName(label.to_string()))?;
+        if !is_utf16(enc) && binary(bytes) {
+            return Err(Error::NotText);
+        }
+        let (text, bom) = match Enc::for_bom(bytes) {
+            Some((b, len)) if b == enc => (enc.decode_without_bom_handling(&bytes[len..]).0, true),
+            _ => (enc.decode_without_bom_handling(bytes).0, false),
+        };
+        return Ok(finish(text.into_owned(), enc, DetectedBy::Given, bom));
+    }
+    // 2. BOM
+    if let Some((enc, len)) = Enc::for_bom(bytes) {
+        let text = enc
+            .decode_without_bom_handling(&bytes[len..])
+            .0
+            .into_owned();
+        return Ok(finish(text, enc, DetectedBy::Bom, true));
+    }
+    // 3. 没有 BOM 的 UTF-16（要在二进制判定和 UTF-8 之前：ASCII 多的 UTF-16 满是 0 字节，也是合法的 UTF-8）
+    if let Some(enc) = utf16_without_bom(bytes) {
+        let text = enc.decode_without_bom_handling(bytes).0.into_owned();
+        let e = finish(text, enc, DetectedBy::Pattern, false);
+        if acceptable(&e.0, &e.1) {
+            return Ok(e);
+        }
+    }
+    // 4. 二进制
+    if binary(bytes) {
+        return Err(Error::NotText);
+    }
+    // 5. 合法 UTF-8；只有 7 位字节、带 ESC 的可能是 ISO-2022-JP
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        if s.contains('\u{1b}') && iso_2022_jp(bytes) {
+            let text = ISO_2022_JP
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned();
+            return Ok(finish(text, ISO_2022_JP, DetectedBy::Valid, false));
+        }
+        return Ok(finish(s.to_string(), UTF_8, DetectedBy::Valid, false));
+    }
+    // 6. XML 开头声明的编码
+    if let Some(enc) = xml_declared(bytes) {
+        let text = enc.decode_without_bom_handling(bytes).0.into_owned();
+        let e = finish(text, enc, DetectedBy::Declared, false);
+        if acceptable(&e.0, &e.1) {
+            return Ok(e);
+        }
+    }
+    // 7. 猜
+    let enc = guess(bytes);
+    let text = enc.decode_without_bom_handling(bytes).0.into_owned();
+    let e = finish(text, enc, DetectedBy::Guess, false);
+    if acceptable(&e.0, &e.1) {
+        Ok(e)
+    } else {
+        Err(Error::UnknownEncoding)
+    }
+}
+
+fn finish(text: String, enc: &'static Enc, by: DetectedBy, bom: bool) -> (String, Encoding) {
+    let replaced = text.chars().filter(|c| *c == '\u{fffd}').count();
+    (
+        text,
+        Encoding {
+            name: enc.name().to_string(),
+            by,
+            bom,
+            replaced,
+        },
+    )
+}
+
+/// 自己认出来的编码能不能用：替换符不超过 1%，没有 NUL。
+fn acceptable(text: &str, enc: &Encoding) -> bool {
+    let chars = text.chars().count().max(1);
+    enc.replaced * 100 <= chars && !text.contains('\0')
+}
+
+fn is_utf16(enc: &'static Enc) -> bool {
+    enc == UTF_16LE || enc == UTF_16BE
+}
+
+/// 前 16 KB 里 NUL 超过 1% 就是二进制。
+fn binary(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(SNIFF)];
+    let nul = head.iter().filter(|b| **b == 0).count();
+    nul * 100 > head.len()
+}
+
+/// 没有 BOM 的 UTF-16：按两种字节序各读一遍，看「锚点」多不多。
+///
+/// 锚点是高字节为 0 的 ASCII（换行、空格、英文）和最常见的中文标点（，。、：？！；）。
+/// GBK、Big5、Shift_JIS、Latin 的文字按 UTF-16 读时，这些几乎拼不出来（要 0、0x01、0x02、0xFF 这样的字节），
+/// 而它们会变成一堆「像汉字」的码位，所以只看「像不像汉字」分不出来。
+fn utf16_without_bom(bytes: &[u8]) -> Option<&'static Enc> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let head = &bytes[..bytes.len().min(SNIFF) & !1];
+    let le = utf16_score(head, true);
+    let be = utf16_score(head, false);
+    match (le.passes(), be.passes()) {
+        (true, false) => Some(UTF_16LE),
+        (false, true) => Some(UTF_16BE),
+        (true, true) if le.anchors != be.anchors => Some(if le.anchors > be.anchors {
+            UTF_16LE
+        } else {
+            UTF_16BE
+        }),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default)]
+struct Utf16Score {
+    units: usize,
+    good: usize,
+    anchors: usize,
+}
+
+impl Utf16Score {
+    fn passes(&self) -> bool {
+        self.units >= 2
+            && self.good * 10 >= self.units * 9
+            && self.anchors * 50 >= self.units
+            && self.anchors >= 1
+    }
+}
+
+fn utf16_score(head: &[u8], le: bool) -> Utf16Score {
+    let units: Vec<u16> = head
+        .chunks_exact(2)
+        .map(|c| {
+            if le {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect();
+    let mut s = Utf16Score {
+        units: units.len(),
+        ..Utf16Score::default()
+    };
+    let mut i = 0;
+    while i < units.len() {
+        let u = units[i];
+        if (0xD800..0xDC00).contains(&u)
+            && units
+                .get(i + 1)
+                .is_some_and(|n| (0xDC00..0xE000).contains(n))
+        {
+            s.good += 2; // 合法的代理对（CJK 扩展 B 等）
+            i += 2;
+            continue;
+        }
+        if utf16_good(u) {
+            s.good += 1;
+        }
+        if utf16_anchor(u) {
+            s.anchors += 1;
+        }
+        i += 1;
+    }
+    s
+}
+
+/// 文字里常见的码位：ASCII、Latin-1、希腊、西里尔、标点、中日韩、全角。
+fn utf16_good(u: u16) -> bool {
+    matches!(u,
+        0x09 | 0x0A | 0x0D | 0x20..=0x7E
+        | 0xA0..=0x024F
+        | 0x0370..=0x04FF
+        | 0x2010..=0x205E
+        | 0x3000..=0x30FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xAC00..=0xD7A3
+        | 0xFF00..=0xFFEF)
+}
+
+/// 锚点：高字节为 0 的 ASCII 和最常见的中文标点。
+fn utf16_anchor(u: u16) -> bool {
+    matches!(
+        u,
+        0x09 | 0x0A | 0x0D | 0x20
+            ..=0x7E | 0x3001 | 0x3002 | 0xFF01 | 0xFF0C | 0xFF1A | 0xFF1B | 0xFF1F
+    )
+}
+
+/// 7 位字节、带 ESC 序列的文字，chardetng 认成 ISO-2022-JP 才算。
+fn iso_2022_jp(bytes: &[u8]) -> bool {
+    let mut det = EncodingDetector::new(Iso2022JpDetection::Allow);
+    let feed = &bytes[..bytes.len().min(GUESS_FEED)];
+    det.feed(feed, feed.len() == bytes.len());
+    det.guess(None, Utf8Detection::Allow) == ISO_2022_JP
+}
+
+/// `<?xml version="1.0" encoding="gb2312"?>` 里的编码。
+fn xml_declared(bytes: &[u8]) -> Option<&'static Enc> {
+    let head = &bytes[..bytes.len().min(512)];
+    let start = head.iter().position(|b| !b.is_ascii_whitespace())?;
+    let head = &head[start..];
+    if !head.starts_with(b"<?xml") {
+        return None;
+    }
+    let end = head.windows(2).position(|w| w == b"?>")?;
+    let decl = String::from_utf8_lossy(&head[..end]).to_ascii_lowercase();
+    let at = decl.find("encoding")?;
+    let rest = decl[at + "encoding".len()..]
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start();
+    let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let label = rest[1..].split(quote).next()?;
+    Enc::for_label(label.trim().as_bytes())
+        .filter(|e| *e != REPLACEMENT && *e != UTF_8 && !is_utf16(e))
+}
+
+fn guess(bytes: &[u8]) -> &'static Enc {
+    let mut det = EncodingDetector::new(Iso2022JpDetection::Deny);
+    let feed = &bytes[..bytes.len().min(GUESS_FEED)];
+    det.feed(feed, feed.len() == bytes.len());
+    det.guess(None, Utf8Detection::Deny)
+}
+
+/// `\r\n`、`\r` 统一成 `\n`，去掉开头的 BOM；记下原文用的换行。
+fn unify_newlines(s: &str) -> (String, Option<Newline>) {
+    let s = s.strip_prefix('\u{feff}').unwrap_or(s);
+    let (mut lf, mut crlf, mut cr) = (0usize, 0usize, 0usize);
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                crlf += 1;
+                out.push('\n');
+            }
+            '\r' => {
+                cr += 1;
+                out.push('\n');
+            }
+            '\n' => {
+                lf += 1;
+                out.push('\n');
+            }
+            _ => out.push(c),
+        }
+    }
+    let newline = match (lf > 0, crlf > 0, cr > 0) {
+        (false, false, false) => None,
+        (true, false, false) => Some(Newline::Lf),
+        (false, true, false) => Some(Newline::Crlf),
+        (false, false, true) => Some(Newline::Cr),
+        _ => Some(Newline::Mixed),
+    };
+    (out, newline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utf16(s: &str, le: bool) -> Vec<u8> {
+        s.encode_utf16()
+            .flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() })
+            .collect()
+    }
+
+    #[test]
+    fn utf8_and_ascii() {
+        let d = decode("你好\nworld\n".as_bytes(), None).unwrap();
+        assert_eq!(d.text, "你好\nworld\n");
+        assert_eq!(
+            (d.encoding.name.as_str(), d.encoding.by),
+            ("UTF-8", DetectedBy::Valid)
+        );
+        assert_eq!(d.newline, Some(Newline::Lf));
+        let empty = decode(b"", None).unwrap();
+        assert_eq!((empty.text.as_str(), empty.newline), ("", None));
+    }
+
+    #[test]
+    fn given_encoding_wins_and_bad_names_are_reported() {
+        let gbk = encoding_rs::GBK.encode("中文").0.into_owned();
+        let d = decode(&gbk, Some(" GBK ")).unwrap();
+        assert_eq!(
+            (d.text.as_str(), d.encoding.by),
+            ("中文", DetectedBy::Given)
+        );
+        // 指定错了也照样交回，记下替换符。
+        let d = decode("中文".as_bytes(), Some("big5")).unwrap();
+        assert!(d.encoding.replaced > 0 || d.text != "中文");
+        assert_eq!(
+            decode(b"x", Some("klingon")),
+            Err(Error::BadEncodingName("klingon".into()))
+        );
+        assert_eq!(
+            decode(b"x", Some("hz-gb-2312")),
+            Err(Error::BadEncodingName("hz-gb-2312".into()))
+        );
+        // 指定的编码和 BOM 一致时去掉 BOM。
+        let d = decode(b"\xEF\xBB\xBFabc", Some("utf-8")).unwrap();
+        assert_eq!((d.text.as_str(), d.encoding.bom), ("abc", true));
+    }
+
+    #[test]
+    fn utf16_without_bom_both_kinds() {
+        for le in [true, false] {
+            // 纯中文、几乎没有 0 字节
+            let d = decode(
+                &utf16(
+                    "我没有埋怨，磋砣的只是一些时间。今觀俗士之論也，以族舉德。",
+                    le,
+                ),
+                None,
+            )
+            .unwrap();
+            assert_eq!(d.encoding.by, DetectedBy::Pattern);
+            assert_eq!(d.encoding.name, if le { "UTF-16LE" } else { "UTF-16BE" });
+            assert_eq!(
+                d.text,
+                "我没有埋怨，磋砣的只是一些时间。今觀俗士之論也，以族舉德。"
+            );
+            // 英文、满是 0 字节
+            let d = decode(&utf16("Plain English text.\nSecond line.\n", le), None).unwrap();
+            assert_eq!(d.encoding.name, if le { "UTF-16LE" } else { "UTF-16BE" });
+        }
+    }
+
+    #[test]
+    fn legacy_text_is_not_taken_for_utf16() {
+        for (enc, s) in [
+            (
+                encoding_rs::GBK,
+                "镇上的人说，今年的雨来得早。桥下有人在洗衣服。",
+            ),
+            (
+                encoding_rs::BIG5,
+                "山城的雨總是下個不停，石階上長滿了青苔。",
+            ),
+            (
+                encoding_rs::WINDOWS_1252,
+                "Le café de la place, à midi. Prix : 1000 € ou 2000 €.",
+            ),
+            (
+                encoding_rs::SHIFT_JIS,
+                "朝早く、港には小さな漁船が並んでいた。",
+            ),
+        ] {
+            let bytes = enc.encode(s).0.into_owned();
+            assert_eq!(
+                utf16_without_bom(&bytes),
+                None,
+                "{} 被认成了 UTF-16",
+                enc.name()
+            );
+        }
+    }
+
+    #[test]
+    fn binary_is_not_text() {
+        let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
+        b.extend(std::iter::repeat_n(0u8, 100));
+        assert_eq!(decode(&b, None), Err(Error::NotText));
+    }
+
+    #[test]
+    fn xml_declaration() {
+        let s = "<?xml version='1.0' encoding='GB2312'?><a>镇上的人</a>";
+        let d = decode(&encoding_rs::GBK.encode(s).0, None).unwrap();
+        assert_eq!(
+            (d.encoding.name.as_str(), d.encoding.by),
+            ("GBK", DetectedBy::Declared)
+        );
+        assert_eq!(d.text, s);
+    }
+
+    #[test]
+    fn iso_2022_jp_is_recognised() {
+        let s = "朝早く、港には小さな漁船が並んでいた。";
+        let bytes = ISO_2022_JP.encode(s).0.into_owned();
+        assert!(std::str::from_utf8(&bytes).is_ok());
+        let d = decode(&bytes, None).unwrap();
+        assert_eq!(
+            (d.encoding.name.as_str(), d.text.as_str()),
+            ("ISO-2022-JP", s)
+        );
+    }
+
+    #[test]
+    fn newlines_are_unified_and_recorded() {
+        assert_eq!(
+            unify_newlines("a\r\nb\r\n"),
+            ("a\nb\n".into(), Some(Newline::Crlf))
+        );
+        assert_eq!(unify_newlines("a\rb"), ("a\nb".into(), Some(Newline::Cr)));
+        assert_eq!(
+            unify_newlines("a\r\nb\nc\r"),
+            ("a\nb\nc\n".into(), Some(Newline::Mixed))
+        );
+        assert_eq!(unify_newlines("\u{feff}abc"), ("abc".into(), None));
+    }
+}
