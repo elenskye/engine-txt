@@ -16,6 +16,8 @@ mod detect;
 mod encoding;
 mod error;
 mod loc;
+mod markdown;
+mod subtitles;
 mod text;
 mod types;
 
@@ -65,8 +67,10 @@ pub fn from_bytes(bytes: &[u8], name: Option<&str>, opts: &Options) -> Result<Do
     }
     match detect(name, bytes)? {
         Format::Text => text::read(bytes, opts),
+        Format::Markdown => markdown::read(bytes, opts),
+        Format::Subtitles => subtitles::read(bytes, opts),
         Format::Epub => Err(Error::Unsupported("EPUB 要到 v0.3 才能读")),
-        _ => Err(Error::Unsupported("Markdown、字幕、RTF 这一版还读不了")),
+        _ => Err(Error::Unsupported("RTF 这一版还读不了")),
     }
 }
 

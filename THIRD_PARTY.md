@@ -9,5 +9,5 @@
 | `chardetng` | `^1.0.0` | Apache-2.0 OR MIT | 没有 BOM、不是 UTF-8 时猜编码 | [crate](https://crates.io/crates/chardetng) |
 | `serde` | `^1.0.229` | MIT OR Apache-2.0 | 位置、单元、元数据序列化成 JSON（find 的命中、工具结果） | [crate](https://crates.io/crates/serde) |
 | `serde_json` | `^1.0.154`（只在测试） | MIT OR Apache-2.0 | 测试里核对序列化的样子 | [crate](https://crates.io/crates/serde_json) |
-| `pulldown-cmark` | 计划 | MIT | Markdown 解析（带原文偏移） | [crate](https://crates.io/crates/pulldown-cmark) |
+| `pulldown-cmark` | `^0.13.6`（不开默认 feature） | MIT | Markdown 解析（带原文偏移） | [crate](https://crates.io/crates/pulldown-cmark) |
 | `zip` | 计划（v0.3） | MIT | 读 EPUB 压缩包 | [crate](https://crates.io/crates/zip) |

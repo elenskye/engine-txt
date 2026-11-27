@@ -36,3 +36,11 @@ required-features = ["samples"]
 [[test]]
 name = "legacy"
 required-features = ["samples"]
+
+[[test]]
+name = "markdown"
+required-features = ["samples"]
+
+[[test]]
+name = "subtitles"
+required-features = ["samples"]

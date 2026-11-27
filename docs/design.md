@@ -104,13 +104,15 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - 速度：20 MB 的 GBK 小说（23 万行）release 下 0.5 秒，内存约 126 MB。
 - 和 Pith、Pomelo 旧 `decode` 的对照见 `docs/compare-decode.md`。
 
-### 3.2 Markdown：按标题切块
+### 3.2 Markdown：按块切单元（v0.2 Phase 3 定稿，`src/markdown.rs`）
 
-- `pulldown-cmark`（开表格、删除线、YAML front matter），用带原文偏移的迭代器，每个块记起止行。
-- 单元：标题（带层级）、段落、代码块（原样）、表格（一行一行，格子用 `|` 隔开）、列表项、引用。front matter 不进正文，解析成 `meta.front_matter`（YAML 只取顶层的键值，不引 YAML 库；读不懂就整段原样交）。
-- 标题路径：每个单元记着它上面各级标题，`paragraph` 是本节里的第几段（从 1 起）。
-- 目录：所有标题。
-- 和 Pomelo `split_text` 的对照：同一批样本上，节的边界（哪些行开新节）一致；Setext 标题（`===`、`---` 下划线）Pomelo 不认、本引擎认，记成差别。
+- `pulldown-cmark`（表格、删除线、任务列表、脚注、YAML `---` / TOML `+++` front matter），用带原文偏移的迭代器，只看最外层的块。
+- 单元：标题、段落、代码块、表格、引用、HTML 块（算段落）、脚注（算段落）各一个；列表拆成每个最外层的项（嵌套的子项跟着父项）。分隔线不算。单元的文字是**原文里那一段**（Markdown 原样，只统一换行），起止行照原文。
+- 标题路径：每个单元记着它上面各级标题（跳级的挂在最近的上一级下面）；`paragraph` 是本节里的第几段（从 1 起，代码、表格、列表项、引用都算一段），标题本身是 0。标题文字去掉行内标记（`*一*` → 一，`` `二` `` → 二）。
+- front matter 不进单元，放 `meta.front_matter`：`raw`（分隔线之间的原文）、`fields`（顶层单行的 `键: 值` / `键 = 值`，去掉引号；嵌套的、列表不列）、起止行。`title`、`author`、`date`、`lang` 填进 `meta`；没有 front matter 时书名取第一个一级标题。
+- 目录：所有标题建成树。
+- 和 Pomelo `split_text` 的对照见 `docs/compare-markdown.md`：本仓库的真实文档节边界一样；Setext、缩进代码、front matter 里的 `#`、HTML 块里的 `#` 四种写法 Pomelo 判错。
+- 已知：find 比的是原文，`有**粗体**和` 这种跨行内标记的整句找不到（按词能找到）；Phase 5 再看要不要去掉行内标记再比。
 
 ### 3.3 EPUB：从容器到块（v0.3）
 
@@ -126,12 +128,14 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 核对：搬过来以后，Pith 现有的夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）和两本真书，块的文字、id、分页点、注释引用、目录、页码表**逐字一致**。做法：在 `local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。
 
-### 3.4 字幕
+### 3.4 字幕（v0.2 Phase 3 定稿，`src/subtitles.rs`）
 
-- srt：序号、`00:00:01,000 --> 00:00:04,000`、文字，空行分条。vtt：`WEBVTT` 开头，时间用 `.`，可以没有序号、可以有 cue 设置和 `NOTE`。
-- 去掉 `<i>`、`<b>`、`<c.xxx>`、`{\an8}` 这类样式标记，保留文字和换行。
-- 编码同 3.1。
-- 单元：一条一个，`Loc::Cue { index, start_ms, end_ms }`；读的时候可以按序号或时间段取。
+- 开头是 `WEBVTT` 的按 vtt，别的按 srt。编码同 3.1。
+- 空行分块，每块里找含 `-->` 的时间行：前面一行是 cue id（srt 的序号、vtt 的标识，放 `Unit.ids`），后面是文字。漏了空行、几条挤在一块里的也拆开（下一条时间行前的纯数字行算它的序号）。vtt 的 `NOTE`、`STYLE`、`REGION` 块跳过；表头 `WEBVTT - 标题` 的标题填 `meta.title`。
+- 时间：`HH:MM:SS,mmm`、`HH:MM:SS.mmm`、`MM:SS.mmm`，小时不限位数，毫秒不足三位按小数补；时间行后面的 cue 设置不管。
+- 去掉 `<i>`、`<b>`、`<font …>`、`<c.xxx>`、`<00:00:03.500>`、`{\an8}` 这类标记，保留文字和换行；`<v 说话人>` 写成「说话人：」；`<rt>` 注音去掉；`&amp;`、`&lt;`、`&#…;` 等实体换回字。
+- 单元：一条一个，`Loc::Cue { index, start_ms, end_ms }`，`index` 是文件里的第几条（从 1 起，不用 srt 自己写的序号）；去掉标记后没字的那条不出单元，序号照算。
+- 一条时间行都没有的 srt 报 `damaged`。
 
 ### 3.5 RTF（Mac 专属）
 

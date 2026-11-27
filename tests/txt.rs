@@ -1,4 +1,4 @@
-//! 纯文本：每份生成样本的格式、编码、文字、分段和行号（v0.2 Phase 2）。
+//! 每份生成样本的格式和编码；纯文本的文字、分段和行号（v0.2 Phase 2）。Markdown、字幕的细节见 `markdown.rs`、`subtitles.rs`。
 
 use engine_txt::samples::{self, Sample};
 use engine_txt::{Format, Loc, Options};
@@ -36,7 +36,12 @@ fn every_sample_reads_as_expected() {
                 assert_eq!(doc.meta.bytes, s.bytes.len() as u64);
                 check_units(&s, &doc);
             }
-            // 下一个阶段才读的格式，现在报 unsupported。
+            Format::Markdown | Format::Subtitles => {
+                let doc = got.unwrap_or_else(|e| panic!("{}：{e}", s.name));
+                assert_eq!(doc.format, want, "{}", s.name);
+                assert!(!doc.units.is_empty(), "{}", s.name);
+            }
+            // RTF 只在 macOS 上读（Phase 4），EPUB 到 v0.3。
             _ => assert_eq!(got.expect_err(s.name).kind(), "unsupported", "{}", s.name),
         }
     }
