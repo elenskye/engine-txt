@@ -7,6 +7,9 @@
 //! v0.2 Phase 6 的公开材料（来源见 `local/SOURCES.md`）：`txt/novels/` 两版《红楼梦》和它们的 GBK、Big5、UTF-16 副本，
 //! `subtitles/` Blender 开放电影的社区字幕和 web-platform-tests 的 WebVTT，`rtf/` LibreOffice 和 pandoc 的测试文件，
 //! `md/` 几份公开的中英文文档。
+//!
+//! v0.3 站主给的：`md/pomelo/` 见字如面导出的笔记（带附件文件夹），`epub/` 七本电子书、一本 Apple Books 存成文件夹的
+//! 《全球通史》、Pith 本机的两本《国富论》（`en-penguin-skinner.epub`、`zh-yang-jingnian-2011.epub`）。
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +31,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         {
             continue;
         }
-        if p.is_dir() {
+        // Apple Books 存成文件夹的 EPUB 算一个文件
+        if p.is_dir() && p.extension().is_none_or(|x| x != "epub") {
             walk(&p, out);
         } else {
             out.push(p);
@@ -372,6 +376,8 @@ fn real_rtf_and_markdown_read() {
     for dir in ["rtf", "md"] {
         let mut files = vec![];
         walk(&root.join(dir), &mut files);
+        // 笔记的附件（图片）不归本引擎
+        files.retain(|f| dir != "md" || f.extension().is_some_and(|x| x == "md"));
         files.sort();
         for f in &files {
             let rel = f.file_name().unwrap().to_string_lossy().to_string();
@@ -420,6 +426,10 @@ fn every_local_file_reads_to_the_end_with_next() {
         let Ok(d) = engine_txt::open(f, &Options::default()) else {
             continue;
         };
+        // EPUB 接着读的 next 在 v0.3.0 Phase 4 定
+        if d.format == Format::Epub {
+            continue;
+        }
         let want: usize = d
             .units
             .iter()
@@ -445,4 +455,165 @@ fn every_local_file_reads_to_the_end_with_next() {
         checked += 1;
     }
     eprintln!("顺着 next 读到底：{checked} 份");
+}
+
+fn epubs(root: &Path) -> Vec<PathBuf> {
+    let mut files = vec![];
+    walk(&root.join("epub"), &mut files);
+    files.retain(|f| f.extension().is_some_and(|x| x == "epub"));
+    files.sort();
+    files
+}
+
+#[test]
+fn real_epubs_read_with_outline_pages_and_notes() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let books = epubs(&root);
+    for f in &books {
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        let t = std::time::Instant::now();
+        let d = engine_txt::open(f, &Options::default()).unwrap_or_else(|e| panic!("{name}：{e}"));
+        let ms = t.elapsed().as_millis();
+        assert_eq!(d.format, Format::Epub);
+        assert!(d.meta.title.is_some(), "{name} 没有书名");
+        assert!(!d.outline.is_empty(), "{name} 没有目录");
+        let with_text = d.units.iter().filter(|u| !u.text.is_empty()).count();
+        assert!(with_text * 10 >= d.units.len() * 8, "{name}：没字的块太多");
+        let pages: usize = d.units.iter().map(|u| u.breaks.len()).sum();
+        let notes: Vec<&engine_txt::NoteRef> = d.units.iter().flat_map(|u| &u.noterefs).collect();
+        // 注释引用指向的 id 真有
+        let ids: std::collections::HashSet<(String, String)> = d
+            .units
+            .iter()
+            .flat_map(|u| {
+                let Loc::Epub { file, .. } = &u.loc else {
+                    unreachable!()
+                };
+                u.ids.iter().map(move |a| (file.clone(), a.id.clone()))
+            })
+            .collect();
+        let dangling = notes
+            .iter()
+            .filter(|n| {
+                n.target
+                    .split_once('#')
+                    .is_none_or(|(f, id)| !ids.contains(&(f.to_string(), id.to_string())))
+            })
+            .count();
+        eprintln!(
+            "{name}：{} 块（{with_text} 块有字），{} 字，目录 {} 项，页码 {:?} {pages} 个，注释引用 {}（指向找不到的 {dangling}），提示 {:?}，{ms} ms（debug）",
+            d.units.len(),
+            d.chars(),
+            d.outline.len(),
+            d.meta.page_source,
+            notes.len(),
+            d.meta.warnings
+        );
+        assert!(
+            dangling * 50 <= notes.len(),
+            "{name}：注释引用指向找不到的太多"
+        );
+        // 有页码表的书：第一个分页点以后的块都有页码
+        if d.meta.page_source.is_some() {
+            let first = d.units.iter().position(|u| !u.breaks.is_empty()).unwrap();
+            assert!(
+                d.units[first..]
+                    .iter()
+                    .all(|u| matches!(&u.loc, Loc::Epub { page: Some(_), .. })),
+                "{name}：有的块没页码"
+            );
+        }
+    }
+    // Pith 本机的两本：和 Pith concept-engine 认出来的一样（Pith `tests/real_books.rs`）
+    if let Some(en) = books
+        .iter()
+        .find(|f| f.ends_with("en-penguin-skinner.epub"))
+    {
+        let d = engine_txt::open(en, &Options::default()).unwrap();
+        // 企鹅版同时有 ncx 的 pageList 和 page-map.xml：照 Pith 的顺序先用 ncx
+        assert_eq!(d.meta.page_source, Some(engine_txt::PageSource::Ncx));
+        let body: Vec<&engine_txt::Unit> = d
+            .units
+            .iter()
+            .filter(|u| matches!(&u.loc, Loc::Epub { chapter, .. } if chapter.contains("Book One") && ["CHAPTER I", "CHAPTER II", "CHAPTER III"].iter().any(|c| chapter.ends_with(&format!("› {c}")))))
+            .collect();
+        let pages: Vec<u32> = body
+            .iter()
+            .filter_map(|u| match &u.loc {
+                Loc::Epub { page, .. } => page.as_ref().and_then(|p| p.parse().ok()),
+                _ => None,
+            })
+            .collect();
+        eprintln!(
+            "企鹅版第一篇第 1–3 章：{} 块，页码 {:?}–{:?}",
+            body.len(),
+            pages.iter().min(),
+            pages.iter().max()
+        );
+        assert_eq!(pages.iter().min(), Some(&109));
+        assert_eq!(pages.iter().max(), Some(&126));
+    }
+    if let Some(zh) = books
+        .iter()
+        .find(|f| f.ends_with("zh-yang-jingnian-2011.epub"))
+    {
+        let d = engine_txt::open(zh, &Options::default()).unwrap();
+        assert_eq!(d.meta.language.as_deref(), Some("zh"));
+        assert_eq!(d.meta.page_source, None, "中文版没有页码");
+    }
+}
+
+#[test]
+fn random_epub_snippets_are_found_where_they_came_from() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    for f in epubs(&root) {
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        let d = engine_txt::open(&f, &Options::default()).unwrap();
+        let mut rng = Lcg(name.len() as u64 * 7919);
+        let (mut tried, mut ok, mut fails) = (0, 0, vec![]);
+        while tried < 300 {
+            let i = rng.next(d.units.len());
+            let u = &d.units[i];
+            let chars: Vec<(usize, char)> = u.text.char_indices().collect();
+            if chars.len() < 12 {
+                continue;
+            }
+            let len = 6 + rng.next(15);
+            let start = rng.next(chars.len().saturating_sub(len));
+            let end = chars.get(start + len).map_or(u.text.len(), |(b, _)| *b);
+            let raw = u.text[chars[start].0..end].trim();
+            if raw.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
+                continue;
+            }
+            tried += 1;
+            let mut q = Query::new(raw.replace(['\n', '\t'], " "));
+            q.max_hits = 1000;
+            // 只在前后几块里找（整本找 300 次在 debug 下太慢）；位置要对上原来那一块
+            let lo = i.saturating_sub(2);
+            let near = Document {
+                format: d.format,
+                meta: d.meta.clone(),
+                outline: vec![],
+                units: d.units[lo..(i + 3).min(d.units.len())].to_vec(),
+            };
+            let found = engine_txt::find(&near, &q, None, &engine_txt::Cancel::new()).unwrap();
+            let at = chars[start].0
+                + (u.text[chars[start].0..end].len()
+                    - u.text[chars[start].0..end].trim_start().len());
+            let want = u.locate(at..at + 1);
+            if found.hits.iter().any(|h| h.location == want)
+                && found.hits[0].how == engine_txt::Match::Phrase
+            {
+                ok += 1;
+            } else if fails.len() < 5 {
+                fails.push(format!("{}「{raw}」", want.label()));
+            }
+        }
+        eprintln!("{name}：{ok}/{tried} 整句找到原处；没找到的：{fails:?}");
+        assert!(ok * 100 >= tried * 98, "{name}：整句找到原处的不到 98%");
+    }
 }

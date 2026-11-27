@@ -150,3 +150,477 @@ fn english_sample_keeps_pith_paragraphing() {
         "META-INF/container.xml"
     );
 }
+
+// ---------- 读取（Phase 2） ----------
+
+use engine_txt::{Cancel, Document, Error, Loc, Options, OutlineItem, Query, Unit, UnitKind};
+
+fn read(name: &str) -> Document {
+    let s = get(name);
+    engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default())
+        .unwrap_or_else(|e| panic!("{name}：{e}"))
+}
+
+fn epub_loc(u: &Unit) -> (u32, &str, &str, u32, Option<&str>) {
+    let Loc::Epub {
+        spine,
+        file,
+        chapter,
+        paragraph,
+        page,
+    } = &u.loc
+    else {
+        panic!("不是 EPUB 的位置：{:?}", u.loc)
+    };
+    (
+        *spine,
+        file.as_str(),
+        chapter.as_str(),
+        *paragraph,
+        page.as_deref(),
+    )
+}
+
+fn texts(doc: &Document) -> Vec<&str> {
+    doc.units.iter().map(|u| u.text.as_str()).collect()
+}
+
+fn unit_with<'a>(doc: &'a Document, text: &str) -> &'a Unit {
+    doc.units
+        .iter()
+        .find(|u| u.text.contains(text))
+        .unwrap_or_else(|| panic!("没有含「{text}」的单元"))
+}
+
+fn flat(items: &[OutlineItem], depth: usize, out: &mut Vec<(usize, String, String)>) {
+    for it in items {
+        out.push((depth, it.title.clone(), it.loc.label()));
+        flat(&it.children, depth + 1, out);
+    }
+}
+
+#[test]
+fn every_epub_sample_reads_or_fails_as_expected() {
+    for s in epub_samples() {
+        let got = engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default());
+        if let Some(kind) = s.expect.error {
+            let err = got.expect_err(s.name);
+            assert_eq!(err.kind(), kind, "{}：{err}", s.name);
+            continue;
+        }
+        let doc = got.unwrap_or_else(|e| panic!("{}：{e}", s.name));
+        assert_eq!(doc.format, Format::Epub);
+        assert_eq!(doc.meta.page_source, s.expect.page_source, "{}", s.name);
+        assert_eq!(doc.meta.bytes, s.bytes.len() as u64);
+        assert!(doc.meta.encoding.is_none() && doc.meta.lines == 0);
+        assert!(!doc.units.is_empty(), "{}", s.name);
+        for u in &doc.units {
+            let (spine, file, _, _, _) = epub_loc(u);
+            assert!(spine >= 1 && !file.is_empty(), "{}", s.name);
+            let h = u.html.as_ref().expect("EPUB 的单元带 HTML 线索");
+            assert!(!h.tag.is_empty());
+            // 位置都在字边上、不越界、按顺序
+            for at in u
+                .breaks
+                .iter()
+                .map(|b| b.at)
+                .chain(u.ids.iter().map(|a| a.at))
+                .chain(u.noterefs.iter().map(|n| n.at))
+            {
+                assert!(u.text.is_char_boundary(at), "{}：{at} 不在字边上", s.name);
+            }
+            assert!(u.breaks.windows(2).all(|w| w[0].at <= w[1].at));
+        }
+        // 书脊项不倒退
+        let spines: Vec<u32> = doc.units.iter().map(|u| epub_loc(u).0).collect();
+        assert!(spines.windows(2).all(|w| w[0] <= w[1]), "{}", s.name);
+    }
+}
+
+#[test]
+fn english_epub3_and_epub2_split_read_the_same() {
+    let a = read("wealth-en-epub3.epub");
+    let b = read("wealth-en-epub2-split.epub");
+    assert_eq!(texts(&a), texts(&b));
+    let pages = |d: &Document| -> Vec<(usize, String)> {
+        d.units
+            .iter()
+            .enumerate()
+            .flat_map(|(i, u)| {
+                u.breaks
+                    .iter()
+                    .map(move |b| (i, format!("{}@{}", b.page, b.at)))
+            })
+            .collect()
+    };
+    assert_eq!(pages(&a), pages(&b));
+    let (mut oa, mut ob) = (vec![], vec![]);
+    flat(&a.outline, 0, &mut oa);
+    flat(&b.outline, 0, &mut ob);
+    assert_eq!(oa, ob);
+    assert_eq!(
+        a.meta.title.as_deref(),
+        Some("The Wealth of Nations (test fixture)")
+    );
+    assert_eq!(a.meta.creators, ["Adam Smith"]);
+    assert_eq!(a.meta.identifier.as_deref(), Some("urn:pith:fixture:en"));
+    assert!(a.meta.warnings.is_empty() && b.meta.warnings.is_empty());
+}
+
+#[test]
+fn english_chapters_paragraphs_and_pages() {
+    let d = read("wealth-en-epub3.epub");
+    let (_, chapters) = epub::en_chapters();
+    for (c, want) in chapters.iter().zip([11u32, 5, 8]) {
+        let label = format!("Book One › CHAPTER {}", epub::roman(c.number));
+        let body: Vec<&Unit> = d
+            .units
+            .iter()
+            .filter(|u| epub_loc(u).2 == label && epub_loc(u).3 > 0)
+            .collect();
+        assert_eq!(body.len() as u32, want, "{label}");
+        assert_eq!(epub_loc(body.last().unwrap()).3, want);
+        // 第一段段首的小型大写读成一个词
+        assert!(
+            body[0]
+                .text
+                .starts_with(&c.paragraphs[0][..20].to_uppercase()[..1])
+        );
+    }
+    let first = unit_with(&d, "THE greatest improvements");
+    assert!(first.text.starts_with("THE greatest improvements"));
+    // 页码从第 101 页起，每页一个分页点，不重不漏
+    let all: Vec<u32> = d
+        .units
+        .iter()
+        .flat_map(|u| u.breaks.iter().map(|b| b.page.parse::<u32>().unwrap()))
+        .collect();
+    assert_eq!(all[0], epub::FIRST_PAGE);
+    assert!(all.windows(2).all(|w| w[1] == w[0] + 1));
+    assert_eq!(epub_loc(unit_with(&d, "BOOK I")).4, Some("101"));
+    // 段内分页点前后，命中的页码不一样
+    let u = d
+        .units
+        .iter()
+        .find(|u| u.breaks.iter().any(|b| b.at > 0))
+        .unwrap();
+    let br = u.breaks.iter().find(|b| b.at > 0).unwrap();
+    let Loc::Epub { page: after, .. } = u.locate(br.at..br.at + 3) else {
+        unreachable!()
+    };
+    assert_eq!(after.as_deref(), Some(br.page.as_str()));
+    let Loc::Epub { page: before, .. } = u.locate(0..3) else {
+        unreachable!()
+    };
+    assert_ne!(before, after);
+    assert_eq!(before.as_deref(), epub_loc(u).4);
+}
+
+#[test]
+fn english_outline_points_at_its_blocks() {
+    let d = read("wealth-en-epub3.epub");
+    let mut o = vec![];
+    flat(&d.outline, 0, &mut o);
+    let titles: Vec<(usize, &str)> = o.iter().map(|(d, t, _)| (*d, t.as_str())).collect();
+    assert_eq!(
+        titles,
+        [
+            (0, "Contents"),
+            (0, "Editor’s Introduction"),
+            (0, "Book One"),
+            (1, "CHAPTER I"),
+            (1, "CHAPTER II"),
+            (1, "CHAPTER III"),
+            (0, "Notes"),
+        ]
+    );
+    // 目录项指到 #ch02 那一块：章名标题
+    let ch2 = &d.outline[2].children[1];
+    let Loc::Epub { file, page, .. } = &ch2.loc else {
+        unreachable!()
+    };
+    assert_eq!(file, "OEBPS/book12.xhtml");
+    assert!(page.is_some());
+    let head = d
+        .units
+        .iter()
+        .find(|u| u.ids.iter().any(|a| a.id == "ch02"))
+        .unwrap();
+    assert_eq!(head.text, "CHAPTER II");
+    assert_eq!(head.kind, UnitKind::Heading { level: 2 });
+    assert_eq!(epub_loc(head).2, "Book One › CHAPTER II");
+    assert_eq!(ch2.title, "CHAPTER II");
+}
+
+#[test]
+fn chinese_notes_quotes_and_titles() {
+    let d = read("wealth-zh-epub2.epub");
+    assert_eq!(d.meta.page_source, None);
+    assert_eq!(d.meta.language.as_deref(), Some("zh"));
+    // 章名是粗体、链回目录的 <p>：段落，整块粗体；换行留着
+    let title = unit_with(&d, "论劳动分工");
+    assert_eq!(title.text, "第一章\n论劳动分工");
+    let h = title.html.as_ref().unwrap();
+    assert!(h.emphatic && h.tag == "p");
+    assert_eq!(title.kind, UnitKind::Paragraph);
+    // 旁注是引用
+    assert_eq!(unit_with(&d, "如制针业").kind, UnitKind::Quote);
+    // 注释引用：标记不进正文，指向的 id 真有
+    let refs: Vec<&engine_txt::NoteRef> = d.units.iter().flat_map(|u| &u.noterefs).collect();
+    assert_eq!(refs.len(), 3);
+    for r in &refs {
+        assert!(!r.target.is_empty());
+        let (file, id) = r.target.split_once('#').unwrap();
+        assert!(
+            d.units
+                .iter()
+                .any(|u| epub_loc(u).1 == file && u.ids.iter().any(|a| a.id == id)),
+            "注释 {} 指向的 {} 找不到",
+            r.marker,
+            r.target
+        );
+    }
+    let p = unit_with(&d, "首要原因");
+    assert!(!p.text.contains('［'));
+    assert_eq!(p.noterefs[0].marker, "1");
+    // 引用在句末：位置是标记原来所在的字节
+    assert_eq!(p.noterefs[0].at, p.text.len());
+    // calibre 在每章末尾的分页 div：没有字、带着 id
+    let pb: Vec<&Unit> = d
+        .units
+        .iter()
+        .filter(|u| u.ids.iter().any(|a| a.id.starts_with("calibre_pb_")))
+        .collect();
+    assert_eq!(pb.len(), 7);
+    assert!(pb.iter().all(|u| u.text.is_empty() && epub_loc(u).3 == 0));
+    // 目录：第一编下面是导读和三章
+    assert_eq!(d.outline.len(), 3);
+    assert_eq!(d.outline[2].children.len(), 4);
+}
+
+#[test]
+fn ncx_page_list_cover_and_linear_no() {
+    let d = read("ncx-pagelist.epub");
+    assert_eq!(d.meta.creators, ["张三", "李四"]);
+    assert_eq!(d.meta.publisher.as_deref(), Some("样本出版社"));
+    assert_eq!(d.meta.date.as_deref(), Some("2026-11-28"));
+    assert_eq!(d.meta.language.as_deref(), Some("zh-CN"));
+    assert_eq!(d.meta.warnings, ["页码表里有 1 项指向找不到的文件，跳过。"]);
+    // 封面只有一张图：只剩分页点的块
+    let cover = &d.units[0];
+    assert_eq!(cover.html.as_ref().unwrap().tag, "#page");
+    assert!(cover.text.is_empty());
+    assert_eq!(epub_loc(cover), (1, "OEBPS/cover.xhtml", "", 0, Some("1")));
+    // 第 2 页从段中间起，第 3 页是一段的开头
+    let p = unit_with(&d, "岸边的柳树");
+    assert_eq!(&p.text[p.breaks[0].at..], "岸边的柳树刚冒出新芽。");
+    assert_eq!(p.breaks[0].page, "2");
+    assert_eq!(
+        epub_loc(p),
+        (2, "OEBPS/text/ch1.xhtml", "第一章 河水", 1, Some("1"))
+    );
+    assert_eq!(epub_loc(unit_with(&d, "今年的雨")).4, Some("3"));
+    assert_eq!(epub_loc(unit_with(&d, "老李")).2, "第二章 石桥 › 一、桥上");
+    // linear="no" 的不读
+    assert!(!texts(&d).iter().any(|t| t.contains("不在书脊里")));
+    let mut o = vec![];
+    flat(&d.outline, 0, &mut o);
+    assert_eq!(
+        o,
+        [
+            (0, "第一章 河水".into(), "第一章 河水，第 1 页".into()),
+            (0, "第二章 石桥".into(), "第二章 石桥，第 3 页".into()),
+            (
+                1,
+                "一、桥上".into(),
+                "第二章 石桥 › 一、桥上，第 3 页".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn anchors_kinds_and_epub3_notes() {
+    let d = read("anchors.epub");
+    let pages: Vec<&str> = d
+        .units
+        .iter()
+        .flat_map(|u| u.breaks.iter().map(|b| b.page.as_str()))
+        .collect();
+    // filepos1234、pagebreak 这种 id 不算页码
+    assert_eq!(pages, ["iv", "v", "1", "2"]);
+    assert_eq!(epub_loc(unit_with(&d, "测正文里的分页锚点")).4, Some("iv"));
+    assert_eq!(epub_loc(unit_with(&d, "引用的一句话")).4, Some("2"));
+    let first = unit_with(&d, "开头一段");
+    assert_eq!(first.text, "开头一段，有粗体和斜体，还有一个注释，再一个。");
+    let marks: Vec<(&str, &str)> = first
+        .noterefs
+        .iter()
+        .map(|n| (n.marker.as_str(), n.target.as_str()))
+        .collect();
+    assert_eq!(
+        marks,
+        [("1", "OEBPS/notes.xhtml#n1"), ("2", "OEBPS/notes.xhtml#n2")]
+    );
+    // 回链用的 id 照记
+    assert!(first.ids.iter().any(|a| a.id == "r1"));
+    assert!(first.ids.iter().any(|a| a.id == "r2"));
+    // 没有链接的上标是指数
+    assert!(unit_with(&d, "是指数").text.contains("x2 是指数"));
+    assert!(unit_with(&d, "是指数").noterefs.is_empty());
+    let kind = |t: &str| unit_with(&d, t).kind;
+    assert_eq!(kind("第一章　编码"), UnitKind::Heading { level: 1 });
+    assert_eq!(kind("一节"), UnitKind::Heading { level: 2 });
+    assert_eq!(kind("第一项"), UnitKind::ListItem);
+    assert_eq!(kind("引用的一句话"), UnitKind::Quote);
+    assert_eq!(kind("价格表"), UnitKind::Table);
+    let code = unit_with(&d, "fn main");
+    assert_eq!(code.kind, UnitKind::Code);
+    assert_eq!(code.text, "fn main() {\n    println!(\"hi\");\n}");
+    assert_eq!(unit_with(&d, "价格表").text, "价格表\n年份\t价格\n1202\t12");
+    // HTML 线索：脚注的语义、外层元素
+    let foot = unit_with(&d, "就地的脚注");
+    let h = foot.html.as_ref().unwrap();
+    assert_eq!(h.semantics, ["chapter", "footnote"]);
+    assert_eq!(h.ancestors, ["body", "section", "aside"]);
+    let note = unit_with(&d, "第一条注释");
+    assert_eq!(note.kind, UnitKind::ListItem);
+    assert!(
+        note.html
+            .as_ref()
+            .unwrap()
+            .semantics
+            .contains(&"endnote".to_string())
+    );
+    assert_eq!(epub_loc(note).2, "注释");
+}
+
+#[test]
+fn drm_damaged_and_obfuscated_fonts() {
+    let d = read("font-obfuscation.epub");
+    assert_eq!(texts(&d), ["混淆了字体的书照样能读。"]);
+    assert!(d.meta.warnings.is_empty());
+    for (name, kind) in [
+        ("encrypted.epub", "drm"),
+        ("broken.epub", "damaged"),
+        ("no-container.epub", "damaged"),
+        ("empty-spine.epub", "damaged"),
+    ] {
+        let s = get(name);
+        let e = engine_txt::from_bytes(&s.bytes, Some(name), &Options::default()).unwrap_err();
+        assert_eq!(e.kind(), kind, "{name}");
+    }
+    assert_eq!(Error::Drm.to_string(), "这本 EPUB 有版权保护，读不了。");
+    // 没有 mimetype 照读
+    let bare = engine_txt::from_bytes(
+        &epub::without_mimetype(),
+        Some("bare.epub"),
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(texts(&bare), ["压缩包里没有 mimetype 也照读。"]);
+}
+
+/// 一本正文很大、压缩得很小的书（压缩炸弹的样子）。
+fn bomb(size: usize) -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let deflate = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let file = |w: &mut zip::ZipWriter<_>, name: &str, body: &[u8]| {
+        w.start_file(name, deflate).unwrap();
+        w.write_all(body).unwrap();
+    };
+    file(
+        &mut w,
+        "META-INF/container.xml",
+        br#"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#,
+    );
+    file(&mut w, "c.opf", br#"<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#);
+    let mut body = b"<html><body><p>".to_vec();
+    body.resize(size, b'a');
+    body.extend_from_slice(b"</p></body></html>");
+    file(&mut w, "a.xhtml", &body);
+    w.finish().unwrap().into_inner()
+}
+
+#[test]
+fn decompression_is_limited() {
+    let bytes = bomb(3 * 1024 * 1024);
+    assert!(bytes.len() < 64 * 1024, "压得很小：{}", bytes.len());
+    let small = Options {
+        max_bytes: 1024 * 1024,
+        ..Options::default()
+    };
+    assert_eq!(
+        engine_txt::from_bytes(&bytes, Some("bomb.epub"), &small).unwrap_err(),
+        Error::TooLarge { limit: 1024 * 1024 }
+    );
+    let d = engine_txt::from_bytes(&bytes, Some("bomb.epub"), &Options::default()).unwrap();
+    assert!(d.units[0].text.len() > 3_000_000);
+    assert_eq!(engine_txt::ENTRY_MAX, 64 * 1024 * 1024);
+}
+
+#[test]
+fn cancel_stops_reading() {
+    let opts = Options::default();
+    opts.cancel.cancel();
+    let s = get("wealth-en-epub3.epub");
+    assert_eq!(
+        engine_txt::from_bytes(&s.bytes, Some(s.name), &opts).unwrap_err(),
+        Error::Cancelled
+    );
+}
+
+#[test]
+fn apple_books_folder_reads_like_the_zip() {
+    let s = get("ncx-pagelist.epub");
+    let dir = std::env::temp_dir().join(format!("engine-txt-folder-{}.epub", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut z = archive(&s.bytes);
+    z.extract(&dir).unwrap();
+    let folder = engine_txt::open(&dir, &Options::default()).unwrap();
+    let zipped = read("ncx-pagelist.epub");
+    assert_eq!(texts(&folder), texts(&zipped));
+    assert_eq!(folder.outline, zipped.outline);
+    assert_eq!(folder.meta.warnings, zipped.meta.warnings);
+    assert!(folder.meta.bytes > 0);
+    // 别的文件夹照旧不是文字
+    let plain = dir.join("OEBPS");
+    assert_eq!(
+        engine_txt::open(&plain, &Options::default()).unwrap_err(),
+        Error::NotText
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn find_narrows_to_the_page_inside_a_paragraph() {
+    let d = read("ncx-pagelist.epub");
+    let f = engine_txt::find(&d, &Query::new("老李在桥头卖茶"), None, &Cancel::new()).unwrap();
+    assert_eq!(f.hits.len(), 1);
+    assert_eq!(
+        f.hits[0].location.label(),
+        "第二章 石桥 › 一、桥上，第 1 段，第 4 页"
+    );
+    let f = engine_txt::find(&d, &Query::new("桥下有人"), None, &Cancel::new()).unwrap();
+    assert_eq!(
+        f.hits[0].location.label(),
+        "第二章 石桥 › 一、桥上，第 1 段，第 3 页"
+    );
+    // 简体找繁体之类的归一化照旧
+    let f = engine_txt::find(&d, &Query::new("鎮上的人"), None, &Cancel::new()).unwrap();
+    assert_eq!(f.hits[0].location.label(), "第一章 河水，第 2 段，第 3 页");
+}
+
+#[test]
+fn pages_span_needs_an_epub_with_a_page_list() {
+    let span = engine_txt::Span::pages("1-2").unwrap();
+    let zh = read("wealth-zh-epub2.epub");
+    assert_eq!(
+        zh.select(&span).unwrap_err(),
+        Error::BadRange("这本书没有纸书页码，用 section".into())
+    );
+    let md = engine_txt::from_bytes(b"# a\n", Some("a.md"), &Options::default()).unwrap();
+    assert_eq!(md.select(&span).unwrap_err().kind(), "bad_range");
+}

@@ -367,6 +367,26 @@ fn iso_2022_jp(bytes: &[u8]) -> bool {
     det.guess(None, Utf8Detection::Allow) == ISO_2022_JP
 }
 
+/// 文件里声明的编码：XML 开头的 `encoding="…"`，或 HTML 的 `<meta charset="…">` / `content="text/html; charset=…"`（前 1 KB）。
+/// UTF-8、UTF-16 不算（调用方已经认过）。EPUB 里不是 UTF-8 的正文用它。
+pub(crate) fn declared(bytes: &[u8]) -> Option<&'static Enc> {
+    xml_declared(bytes).or_else(|| {
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+        let at = head.find("charset")?;
+        let rest = head[at + "charset".len()..]
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start()
+            .trim_start_matches(['"', '\'']);
+        let label: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+            .collect();
+        Enc::for_label(label.as_bytes())
+            .filter(|e| *e != REPLACEMENT && *e != UTF_8 && !is_utf16(e))
+    })
+}
+
 /// `<?xml version="1.0" encoding="gb2312"?>` 里的编码。
 fn xml_declared(bytes: &[u8]) -> Option<&'static Enc> {
     let head = &bytes[..bytes.len().min(512)];

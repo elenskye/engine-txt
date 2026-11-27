@@ -47,7 +47,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         {
             continue;
         }
-        if p.is_dir() {
+        // Apple Books 存成文件夹的 EPUB 算一个文件
+        if p.is_dir() && p.extension().is_none_or(|x| x != "epub") {
             walk(&p, out);
         } else {
             out.push(p);

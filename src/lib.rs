@@ -14,12 +14,11 @@
 
 mod detect;
 mod encoding;
+mod epub;
 mod error;
 mod find;
 mod loc;
 mod markdown;
-// v0.3.0 Phase 2 接上 EPUB 之前还没人用。
-#[allow(dead_code)]
 mod markup;
 mod read;
 mod rtf;
@@ -41,6 +40,8 @@ pub use engine_core::find::Source;
 /// find 的问法和答法（engine-core 的）。
 pub use engine_core::find::{Found, Hit, Match, Query};
 pub use engine_core::{Cancel, Cancelled};
+/// 压缩包里一个文件解压后最多多大。
+pub use epub::ENTRY_MAX;
 pub use error::{Error, OtherFormat};
 pub use find::find;
 pub use loc::{Loc, timestamp};
@@ -55,10 +56,16 @@ pub use types::{
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 读一个文件。格式按扩展名认，认不出再看开头（`detect`）。
+///
+/// Apple Books 把导入的 EPUB 存成文件夹（名字照旧以 `.epub` 结尾）：有 `META-INF/container.xml` 的文件夹按 EPUB 读，
+/// 别的文件夹报 `NotText`。
 pub fn open(path: impl AsRef<Path>, opts: &Options) -> Result<Document, Error> {
     let path = path.as_ref();
     let meta = std::fs::metadata(path)?;
     if meta.is_dir() {
+        if epub::is_folder(path) {
+            return epub::read_folder(path, opts);
+        }
         return Err(Error::NotText);
     }
     if meta.len() > opts.max_bytes {
@@ -83,7 +90,7 @@ pub fn from_bytes(bytes: &[u8], name: Option<&str>, opts: &Options) -> Result<Do
         Format::Markdown => markdown::read(bytes, opts),
         Format::Subtitles => subtitles::read(bytes, opts),
         Format::Rtf => rtf::read(bytes, opts),
-        Format::Epub => Err(Error::Unsupported("EPUB 要到 v0.3 才能读")),
+        Format::Epub => epub::read(bytes, opts),
     }
 }
 

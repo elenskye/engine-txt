@@ -657,15 +657,7 @@ fn marker(loc: &Loc, column: usize) -> String {
                 format!("〔第 {first}–{last} 行〕")
             }
         }
-        Loc::Epub {
-            page: Some(p),
-            chapter,
-            paragraph,
-            ..
-        } => format!("〔{chapter}，第 {paragraph} 段，第 {p} 页〕"),
-        Loc::Epub {
-            chapter, paragraph, ..
-        } => format!("〔{chapter}，第 {paragraph} 段〕"),
+        Loc::Epub { .. } => format!("〔{}〕", loc.label()),
         Loc::Cue { .. } => loc.label(),
     }
 }

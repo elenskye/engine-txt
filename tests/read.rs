@@ -23,6 +23,10 @@ fn reading_to_the_end_covers_every_char_once() {
         let Ok(doc) = engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default()) else {
             continue;
         };
+        // EPUB 接着读的 next 在 v0.3.0 Phase 4 定
+        if doc.format == engine_txt::Format::Epub {
+            continue;
+        }
         let want: String = doc
             .units
             .iter()

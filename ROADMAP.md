@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.0 进行中**（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）：Phase 1 完成（2026-11-28），接着做 Phase 2（站主让 1、2 两期一起做）。上一版 v0.2.0（tag `v0.2.0`，2026-11-27）。
+现在：**v0.3.0 进行中**（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）：Phase 1、2 完成（2026-11-28），等站主说「进入下一期」开 Phase 3。上一版 v0.2.0（tag `v0.2.0`，2026-11-27）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | v0.1.0 | 计划、设计稿、骨架 | engine-txt | 完成（没打 tag） |
 | v0.2.0 | txt（猜编码）、Markdown（标题路径、front matter、代码块、表格）、字幕 srt / vtt、RTF（Mac，借 `textutil`）；HTML 交给 engine-web；`txt_info`、`txt_outline`、`txt_read`、`txt_find`；工具包和命令行 | engine-txt | 完成（tag `v0.2.0`） |
-| v0.3.0 | EPUB：从 Pith concept-engine 搬 `epub`、`markup`（目录、页码表、段落和段内分页点、注释引用、HTML 线索），和 Pith 逐字一致；按纸书页码读和找（`pages`）；`txt_*` 覆盖 EPUB；加密的报 `drm`。Markdown 以 Pomelo 见字如面的写法为基准：标签、柚子链接、高亮、提示框、公式，标签和链接单独交出来。站主给自己的笔记和电子书核对 | engine-txt | Phase 1 完成 |
+| v0.3.0 | EPUB：从 Pith concept-engine 搬 `epub`、`markup`（目录、页码表、段落和段内分页点、注释引用、HTML 线索），和 Pith 逐字一致；按纸书页码读和找（`pages`）；`txt_*` 覆盖 EPUB；加密的报 `drm`。Markdown 以 Pomelo 见字如面的写法为基准：标签、柚子链接、高亮、提示框、公式，标签和链接单独交出来。站主给自己的笔记和电子书核对 | engine-txt | Phase 1、2 完成 |
 | v0.4.0 | 接第一个 App（**先接哪家开 v0.4 前问站主**；建议 Pith：替掉 concept-engine 的 `epub`、`markup`，能逐字对出不变） | 那个 App 为主，引擎补接口 | 大纲 |
 | v0.5.0 | 接第二个 App（建议 Pomelo：`youzi/files.rs` 的 `decode`、Markdown 切节；知识库收不收 EPUB、GBK txt 接入时问站主） | 同上 | 大纲 |
 | v0.6.0 | 接第三个 App（建议 Peck：读文件工具的非 UTF-8 文字，要不要读 EPUB 接入时问站主） | 同上 | 大纲 |
@@ -38,10 +38,10 @@ App 那边每次接入是它自己的一个版本，程度到时问站主；同�
 | Phase | 做什么 | 做完的样子 | 状态 |
 | --- | --- | --- | --- |
 | 1 类型与样本 | 版本号改 0.3.0。公共类型加：`Unit.links`（`Link { at, kind, target, text }`，种类：双链、嵌入、链接、图片）、`Unit.html`（EPUB 的 HTML 线索：标签名、外层标签、`epub:type` / `role`、整块粗体或链接）、`Meta.tags`、`Meta.warnings`、`Span::Pages`、`UnitKind::Callout`。依赖 `zip`（读、deflate）。`markup.rs` 从 Pith 原样搬来，带它的测试。生成样本加 EPUB（照 Pith `fixture.rs` 现拼英文 EPUB 3 / EPUB 2、中文 EPUB 2，再加：EPUB 3 page-list、EPUB 2 page-map.xml、ncx pageList、正文分页锚点、calibre 拆分的文件、注释、字体混淆、加密正文、坏压缩包、空书脊）和见字如面写法的 Markdown（标签、柚子链接三种、高亮和色块、五种提示框、公式、Mermaid、折叠记号、`:pm-图标:`、附件相对路径） | 样本落到 `samples/out/`；类型写进设计稿 §2 定稿；`markup` 的测试照过 | 完成 |
-| 2 EPUB 读取 | 从 Pith 搬 `epub.rs`（容器、OPF、目录、四种页码表、拆分文件名、块），换成本引擎的单元：`Loc::Epub`（书脊第几项、文件、所在章、章里第几段、页码）；段内分页点、id、注释引用的位置从按字改成按字节；HTML 线索；单元种类；目录建成 `outline`；元数据、`page_source`、提示。`drm`（`encryption.xml` 加密了正文；只混淆字体的照读）、`damaged`。解压上限（单个文件、总量）防压缩炸弹；逐份正文查取消 | 每份 EPUB 样本的章、段、页码、注释、目录、页码来源都对；加密的报 `drm`，混淆字体的照读，坏的报 `damaged` | |
+| 2 EPUB 读取 | 从 Pith 搬 `epub.rs`（容器、OPF、目录、四种页码表、拆分文件名、块），换成本引擎的单元：`Loc::Epub`（书脊第几项、文件、所在章、章里第几段、页码）；段内分页点、id、注释引用的位置从按字改成按字节；HTML 线索；单元种类；目录建成 `outline`；元数据、`page_source`、提示。`drm`（`encryption.xml` 加密了正文；只混淆字体的照读）、`damaged`。解压上限（单个文件、总量）防压缩炸弹；逐份正文查取消 | 每份 EPUB 样本的章、段、页码、注释、目录、页码来源都对；加密的报 `drm`，混淆字体的照读，坏的报 `damaged` | 完成 |
 | 3 和 Pith 逐字对照 | `local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把它读 Pith 三份夹具和真书得到的 `Book` 存成 JSON；engine-txt 的测试读这些 JSON 比：块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源、提示（按字和按字节换算后比）；JSON 不在就跳过。书：两本《国富论》+ 站主给的 EPUB | 三份夹具和所有真书逐字一致；不一致的每一处写进 `docs/compare-epub.md`，是 Pith 的错就记下、引擎不跟着错，接 Pith 那一版交站主定 | |
 | 4 EPUB 的读和找 | `section` 按目录读（目录序号或标题路径；一节到下一个同级或上级目录项为止）；`pages` 范围（按页码表的顺序，两头的单元在段内分页点截开）；`txt_read` 的位置标记（「〔第二章，第 14 段，第 110 页〕」）和接着读的 `next`（书脊项 + 块，写法在这一期定）；`txt_find` 认 `section`、`pages`，命中的页码精确到命中处；`txt_info` 给书名、作者、出版者、章数、页码来源和页数；`txt_outline` 给目录；四份清单补 EPUB 的说明、参数和例子 | 清单的 EPUB 例子跑通；按页、按章顺着 `next` 读到底不重不漏；命中在段内分页点前后，页码都对 | |
-| 5 Pomelo 的 Markdown 写法 | 解析开 GFM 提示框、公式、双链；`markdown::Plain`（find 比的字）去掉 `==`、色块、`~`、提示框记号、`[[ ]]`（有 `|` 的取后面的字）、`:pm-图标:`、折叠记号；`meta.tags` 照 Pomelo `tags.rs` 的规则（代码里的不算、多级、尾部 `/` 去掉、不超过 50 字）；`Unit.links` 收双链、`![[…]]` 嵌入、Markdown 链接、图片和附件的相对路径（位置、目标、显示的字）；提示框单元是 `UnitKind::Callout`。和 Pomelo 对照：照抄它取标签、认链接的函数，在样本和站主的笔记上比 | 见字如面样本的标签、链接、提示框、公式都认对；跨高亮、双链的整句 find 找得到；和 Pomelo 取出的标签、链接一致，差别写进 `docs/compare-markdown.md`；v0.2 的节边界对照不变 | |
+| 5 Pomelo 的 Markdown 写法 | 解析开 GFM 提示框、公式、双链；`markdown::Plain`（find 比的字）去掉 `==`、色块、`~`、提示框记号、`[[ ]]`（有 `|` 的取后面的字）、`:pm-图标:`、折叠记号；`meta.tags` 照 Pomelo `tags.rs` 的规则（代码里的不算、多级、尾部 `/` 去掉、不超过 50 字）；`Unit.links` 收双链、`![[…]]` 嵌入、Markdown 链接、图片和附件的相对路径（位置、目标、显示的字）；提示框单元是 `UnitKind::Callout`。和 Pomelo 对照：照抄它取标签、认链接的函数，在样本和站主的笔记上比 | 见字如面样本的标签、链接、提示框、公式都认对；跨高亮、双链的整句 find 找得到；和 Pomelo 取出的标签、链接一致，差别写进 `docs/compare-markdown.md`；v0.2 的节边界对照不变；不是 Pomelo 写的 Markdown（v0.2 的样本、`local/md/` 的公开文档）读出来的单元、位置、目录和改之前逐字一样（先存一份改之前的结果再比） | |
 | 6 真实文件与收尾 | 站主给的笔记和 EPUB 批量核对（读、目录、页码、随机截段去找、顺着 `next` 读到底），写进对照记录；README、`CHANGELOG.md`、`docs/toolkit.md`、`HANDOFF.md`；Linux 编译检查 | `./scripts/check.sh` 过；真实文件的结果站主看过；打 tag `v0.3.0` | |
 
 ### 站主给的资料

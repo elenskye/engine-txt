@@ -60,12 +60,23 @@ impl Loc {
                 }
             }
             Loc::Epub {
+                file,
                 chapter,
                 paragraph,
                 page,
                 ..
             } => {
-                let mut s = format!("{chapter}，第 {paragraph} 段");
+                // 目录之前、没有目录的书：用文件名
+                let head = if chapter.is_empty() {
+                    file.rsplit('/').next().unwrap_or(file)
+                } else {
+                    chapter
+                };
+                let mut s = if *paragraph == 0 {
+                    head.to_string()
+                } else {
+                    format!("{head}，第 {paragraph} 段")
+                };
                 if let Some(p) = page {
                     s.push_str(&format!("，第 {p} 页"));
                 }
@@ -211,6 +222,22 @@ mod tests {
             page: Some("110".into()),
         };
         assert_eq!(epub.label(), "第二章，第 14 段，第 110 页");
+        let before_toc = Loc::Epub {
+            spine: 1,
+            file: "OEBPS/text/cover.xhtml".into(),
+            chapter: String::new(),
+            paragraph: 2,
+            page: None,
+        };
+        assert_eq!(before_toc.label(), "cover.xhtml，第 2 段");
+        let heading = Loc::Epub {
+            spine: 2,
+            file: "c1.xhtml".into(),
+            chapter: "第一章".into(),
+            paragraph: 0,
+            page: Some("iv".into()),
+        };
+        assert_eq!(heading.label(), "第一章，第 iv 页");
         let cue = Loc::Cue {
             index: 12,
             start_ms: 723_400,

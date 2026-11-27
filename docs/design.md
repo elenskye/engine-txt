@@ -152,7 +152,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - 和 Pomelo `split_text` 的对照见 `docs/compare-markdown.md`：本仓库的真实文档节边界一样；Setext、缩进代码、front matter 里的 `#`、HTML 块里的 `#` 四种写法 Pomelo 判错。
 - find 比的是去掉行内标记后的文字（`markdown::Plain`：pulldown-cmark 再解一遍单元，只留文字、行内代码和 HTML，块和格子之间留换行，每一小段记着原文的字节区间），所以 `有**粗体**和` 这种整句也能找到；交回的前后文也是去掉标记的，位置照原文换算。标题的 `{#id}`（VitePress、Hugo、pandoc 的写法）不进标题，放进单元的 `ids`。
 
-### 3.3 EPUB：从容器到块（v0.3，计划，`decisions/0006`）
+### 3.3 EPUB：从容器到块（v0.3 Phase 2 定稿，`src/epub.rs`，`decisions/0006`、`0007`）
 
 整套从 Pith concept-engine 搬（`crates/concept-engine/src/markup.rs` 504 行、`epub.rs` 857 行）：`markup`（容错 XML：认 HTML 实体、自闭合、没关上的标签，从不失败）原样搬；`epub`（`read`、`resolve`、`note_marker`、`block_with_id`、`note_targets`）搬过来，结果换成本引擎的单元。哪块是正文、旁注、注释、导读，段落号怎么编（Pith `text.rs`）留在 Pith。
 
@@ -161,8 +161,10 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 3. 目录：EPUB 3 的 nav，没有就 EPUB 2 的 ncx → `outline`（层级照目录，`loc` 是目录项指到的那一块）。
 4. 页码表，按这个顺序取：EPUB 3 `page-list` → ncx 的 `pageList` → EPUB 2 `page-map.xml` → 正文里的分页锚点（`id="page_12"` 这类）；`meta.page_source` 记从哪来。拆分过的文件名（calibre 的 `*_split_NNN`）照 Pith 的办法对上；对不上的进 `meta.warnings`。
 5. 每份正文 → 块 → 单元：文字（空白合并，照 Pith 的 `Builder`）、`ids`、段内分页点（`breaks`）、注释引用（`noterefs`：上标的「［1］」不进正文，记下位置、标记和指向），位置从 Pith 的「按字」换成本引擎的「按字节」。`Unit.html` 带上 Pith `Block` 的 `tag`、`ancestors`、`semantics`、`emphatic`，Pith 接入时照旧判断角色。单元种类：`h1`–`h6` 是标题，`li` 列表项，`blockquote` 引用，`pre` 代码，表格的格子按 Pith 的读法，别的是段落。
-6. 位置 `Loc::Epub { spine, file, chapter, paragraph, page }`：`spine` 是读进来的书脊第几项（从 1 起）；`chapter` 是这一块之前最近的目录项的标题；`paragraph` 是这一章里第几块（不算标题）；`page` 是这一块开头所在的纸书页码，命中后 `Unit::locate` 按段内分页点精确到命中处。
-7. 版权保护：`META-INF/encryption.xml` 里加密了正文文件 → `drm`；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。
+6. 位置 `Loc::Epub { spine, file, chapter, paragraph, page }`：`spine` 是书脊第几项（从 1 起，`linear="no"` 的不算）；`chapter` 是这一块之前最近的目录项，带上级的路径（「第一部 › 一」，写法同 Markdown 的标题路径；目录之前是空的，`label()` 换成文件名）；`paragraph` 是这一章里第几块（标题、没有字的块是 0）；`page` 是这一块开头所在的纸书页码，命中后 `Unit::locate` 按段内分页点精确到命中处。块和单元一一对应，没有字的块（只剩分页点的 `#page`、只带 id 的）也留着（`decisions/0007`）。目录项的位置取它指到的那一块，是没有字的锚点块时取同一份正文里后面第一块有字的。
+7. 版权保护：`META-INF/encryption.xml` 里加密了正文、目录、OPF → `drm`；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读；加密了别的（图片）照读，进 `warnings`。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。解压：一个文件最多 `ENTRY_MAX`（64 MB），总量不超过 `Options::max_bytes`，超了 `too_large`；每份正文前查取消。
+   - Apple Books 把导入的书存成文件夹（名字照旧以 `.epub` 结尾）：`open` 一个有 `META-INF/container.xml` 的文件夹按 EPUB 读，不跟随符号链接；`meta.bytes` 是读了多少字节。
+   - `pre` 里的换行和缩进照留（Pith 合并成一个空格）；正文不是 UTF-8 时照 XML 声明或 `<meta charset>` 解。和 Pith 故意不一样的地方都在 `decisions/0007`、`docs/compare-epub.md`。
 8. 读和找（Phase 4）：`section` 按目录读（目录序号或标题路径），一节到下一个同级或上级目录项为止；`pages`（纸书页码，如 `"110-115"`、`"iv-x"`）按页码表的顺序挑，两头的单元在段内分页点截开；没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。`txt_read` 的位置标记写「〔第二章，第 14 段，第 110 页〕」；接着读的 `next` 用书脊项 + 块，写法在 Phase 4 定。
 
 核对（Phase 3）：Pith 现有的三份夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）、两本真书（Pith 本机 `local/wealth-of-nations/` 的企鹅英文版和杨敬年中译本）、站主给的书，块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源**逐字一致**。做法：`local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。不一致的写进 `docs/compare-epub.md`；是 Pith 的错的，引擎不跟着错，接 Pith 那一版交站主定。

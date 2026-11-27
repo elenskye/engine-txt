@@ -33,6 +33,7 @@ impl Element {
     }
 
     /// 不管前缀，按本地名取属性（`type` 能取到 `epub:type`）
+    #[allow(dead_code)] // 搬来时带着；本引擎暂时没用到
     pub fn attr_local(&self, local: &str) -> Option<&str> {
         self.attrs
             .iter()
