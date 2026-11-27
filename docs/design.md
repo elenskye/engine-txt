@@ -1,0 +1,176 @@
+# engine-txt 设计稿
+
+> v0.1.0 计划。依据站主 2026-11-26、27 定的事（`decisions/0001`）和引擎开发准则（`CLAUDE.md`「一」）。工具清单、调用、命令行、find 的类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。下面的接口是草案，v0.2.0、v0.3.0 的 Phase 里定稿，公共接口的变化由本机 Claude 审。
+
+## 0. 现状
+
+三家各读各的，能力不一样：
+
+| | txt | Markdown | EPUB | 其他 |
+| --- | --- | --- | --- | --- |
+| **Pith** `research/content.rs` | `decode`：BOM → 声明的编码 → UTF-8 → 退到 GB18030；`tidy` 后整份交回，太长截断 | 当 txt | **concept-engine `epub.rs` + `markup.rs`**：容器 → OPF（元数据、清单、书脊）→ 目录（EPUB 3 nav / EPUB 2 ncx）→ 页码表（page-list / page-map.xml / ncx pageList / 正文里的分页锚点）→ 每份正文的块（文字、id、段内分页点、注释引用）；`fixture.rs` 现拼 EPUB；`tests/real_books.rs` 读 `local/wealth-of-nations/` 的两本真书 | HTML 用 scraper 自己走树（属 engine-web） |
+| **Pomelo** `youzi/files.rs` | `decode`：UTF-8，或带 BOM 的 UTF-16；不认 GBK、Big5（报「另存为 UTF-8」）；`\r\n` 统一成 `\n` | `split_text`：代码块外的 `#` 标题开新节，每节每 6000 字切一段 | 不收 | RTF 不收；Word 的 .doc 用 `textutil`（`office.rs`） |
+| **Peck** `files.rs`、`harness/tools/fs.rs` | 只认 UTF-8（预览 400 KB 以内），读文件工具用 `from_utf8_lossy`（GBK 会成乱码） | 当 txt | 不收 | — |
+
+结论：EPUB 以 **Pith concept-engine 的 `epub` + `markup`** 为底（真书上跑过，容错读法是踩过坑的）；编码识别取 Pith 的顺序，再补上没声明编码时的猜测（Big5、GBK 都能认）；Markdown 的切节规则先对齐 Pomelo 的 `split_text`（代码块外的标题），再换成正经的解析器。字幕、RTF 三家都没有，新写。
+
+## 1. 工具清单草案
+
+全是本机、只读：`cost: local`、`confirm: never`、`effects: { network: false, writes: none }`。照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。
+
+| 工具 | 版本 | 参数 | 结果 | 主要出错 |
+| --- | --- | --- | --- | --- |
+| `txt_info` | v0.2 | `file`，可选 `encoding`（强制按某编码读） | 格式、编码和把握（`utf-8` / `gbk 猜的`）、大小、行数、段数、字数；Markdown 的 front matter；EPUB（v0.3）的书名、作者、语言、出版者、页码从哪来 | `not_text`、`unknown_encoding`、`other_engine`、`drm`、`damaged` |
+| `txt_outline` | v0.2（Markdown）、v0.3（EPUB） | `file`、可选 `depth` | 目录树：每项标题、层级、位置（Markdown 起止行；EPUB 书脊项和段号、起始页码）；txt 和字幕没有目录，交一句说明 | 同上 |
+| `txt_read` | v0.2 | `file`；范围四选一：`lines`（`"10-200"`）、`section`（标题路径或目录序号）、`cues`（`"1-50"`）、`time`（`"00:10:00-00:20:00"`）；`max_chars`（默认 20000，上限 100000）；`encoding` | Markdown 文字，带位置标记（「第 12–30 行」「## 第一章 › 一」「〔第 110 页〕」「#12 00:12:03,400 → 00:12:06,100」）；太长就截在段边上，`next` 给接着读的参数 | 同上 + `bad_range` |
+| `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
+
+- **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
+- **出错**（除 engine-core 的通用种类外）：
+
+  | 种类 | 一句中文 | 给模型的下一步 | 重试 |
+  | --- | --- | --- | --- |
+  | `not_text` | 这不是文字文件。 | 换一个文件，或用对应格式的工具 | 否 |
+  | `unknown_encoding` | 认不出这份文件的编码。 | 用 `encoding` 参数指定，如 `gbk`、`big5` | 是 |
+  | `other_engine` | 这是 HTML / PDF / Word…… 文件。 | 用 `web_extract` / `pdf_read` / `word_read` | 否 |
+  | `drm` | 这本 EPUB 有版权保护，读不了。 | 告诉用户换没加密的版本 | 否 |
+  | `damaged` | 文件坏了，打不开。 | 告诉用户 | 否 |
+  | `bad_range` | 没有这一段（行号、章节、时间超出）。 | 先用 `txt_outline` 或 `txt_info` 看范围 | 是 |
+
+## 2. Rust 接口草案
+
+全部同步，`Document` 读完就是普通数据（`Send`，可以跨线程）。
+
+```rust
+let doc = engine_txt::open(path, &Options::default())?;   // 或 from_bytes(bytes, name_hint, &opts)
+doc.format;      // Text | Markdown | Epub | Subtitles | Rtf
+doc.meta;        // Meta { title, creators, language, encoding: Option<Encoding { name, guessed: bool }>, front_matter, page_source, … }
+doc.outline;     // Vec<OutlineItem { title, level, loc: Loc, children }>
+doc.units;       // Vec<Unit>：按原文顺序
+```
+
+```rust
+pub struct Unit {
+    pub loc: Loc,              // 这一单元在原文件里的位置
+    pub kind: UnitKind,        // Paragraph | Heading(u8) | Code | Table | ListItem | Quote | Cue | FrontMatter
+    pub text: String,          // 原样的文字（只统一换行）
+    pub source: Source,        // 都是 Text（engine-core 的类型，留给以后 OCR 的格式用）
+    pub breaks: Vec<(usize, String)>, // EPUB 段内分页点：字节位置 + 页码
+    pub ids: Vec<(String, usize)>,    // EPUB 的 id 和位置（回跳、注释用）
+    pub noterefs: Vec<NoteRef>,       // EPUB 注释引用（不进正文）
+}
+
+pub enum Loc {
+    Lines { first: u32, last: u32 },                                         // txt、RTF
+    Section { path: Vec<String>, paragraph: u32, first: u32, last: u32 },    // Markdown：标题路径 + 本节第几段 + 起止行
+    Epub { spine: u32, file: String, chapter: String, paragraph: u32, page: Option<String> },
+    Cue { index: u32, start_ms: u64, end_ms: u64 },
+}
+```
+
+- **读和 find 共用单元**：`txt_read` 按范围挑单元拼出文字；`txt_find` 把单元一个个交给 engine-core 的 `Finder`，命中后用字节区间把 `Loc` 收窄（txt 精确到行，EPUB 的页码按命中处之前最近的分页点）。
+- **长文件**：单元一次全读进来（几十 MB 的 txt 也够用）；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
+- **错误**：`Error` 枚举（`NotText`、`UnknownEncoding`、`OtherEngine(Kind)`、`Drm`、`Damaged`、`BadRange`、`TooLarge`、`Unsupported`、`Cancelled`、`Io`），`Display` 一句中文，映射到 engine-core 的 `ToolError`。
+
+## 3. 各格式的细节
+
+### 3.1 txt：编码识别
+
+按这个顺序，第一个成立的就用：
+
+1. 调用方给了 `encoding` → 照它解。
+2. 有 BOM（UTF-8、UTF-16 LE / BE）→ 照 BOM。
+3. 整份是合法 UTF-8 → UTF-8。
+4. 没有 BOM 的 UTF-16：偶数位或奇数位的 0 字节超过三成 → 按对应字节序。
+5. `chardetng` 在 GBK（按 GB18030 解）、Big5、Shift_JIS、Windows-1252 等里面猜，`guessed = true`；猜出来解码后替换符超过 1% 或含 NUL → `unknown_encoding`。
+
+- 先看是不是二进制：前 8 KB 里 NUL 超过 1%（且不是 UTF-16）→ `not_text`。
+- 统一换行（`\r\n`、`\r` → `\n`），去掉开头的 BOM；其余一个字不改。
+- 段：空行分段，记起止行。一行很长、整份没有空行的（网文常见），每 2000 字按句号切一段，行号不变。
+- 和 Pith 的差别：Pith 不是 UTF-8 时直接当 GB18030，Big5 会成乱码；本引擎先猜。和 Pomelo 的差别：Pomelo 不认 GBK，本引擎认。都写进 v0.2 的对照记录。
+
+### 3.2 Markdown：按标题切块
+
+- `pulldown-cmark`（开表格、删除线、YAML front matter），用带原文偏移的迭代器，每个块记起止行。
+- 单元：标题（带层级）、段落、代码块（原样）、表格（一行一行，格子用 `|` 隔开）、列表项、引用。front matter 不进正文，解析成 `meta.front_matter`（YAML 只取顶层的键值，不引 YAML 库；读不懂就整段原样交）。
+- 标题路径：每个单元记着它上面各级标题，`paragraph` 是本节里的第几段（从 1 起）。
+- 目录：所有标题。
+- 和 Pomelo `split_text` 的对照：同一批样本上，节的边界（哪些行开新节）一致；Setext 标题（`===`、`---` 下划线）Pomelo 不认、本引擎认，记成差别。
+
+### 3.3 EPUB：从容器到块（v0.3）
+
+整套从 Pith concept-engine 搬：`markup`（容错 XML）原样搬，`epub`（`read`、`resolve`、`note_marker`、`block_with_id`、`note_targets`）搬过来去掉和概念研究有关的部分。
+
+1. 压缩包（`zip`）→ `META-INF/container.xml` → OPF。
+2. OPF：元数据（书名、作者、语言、出版者、日期、标识）、清单、书脊。
+3. 目录：EPUB 3 的 nav，没有就 EPUB 2 的 ncx。
+4. 页码表，按这个顺序取：EPUB 3 `page-list` → EPUB 2 `page-map.xml` → ncx 的 `pageList` → 正文里的分页锚点；`meta.page_source` 记从哪来。拆分过的文件名（`*_split_NNN`）照 Pith 的办法对上。
+5. 每份正文 → 块：文字、id、段内分页点、注释引用（上标的「［1］」不进正文，记下位置、标记和指向）。
+6. 单元的 `chapter` 用目录里最近的标题；`paragraph` 是这一章里的第几块正文（不算标题），不做 Pith 那种「哪段是旁注、导读」的角色判断。
+7. 有版权保护：`META-INF/encryption.xml` 里加密了正文文件 → `drm`。只混淆了字体（IDPF / Adobe 字体混淆）不算，照常读。
+
+核对：搬过来以后，Pith 现有的夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）和两本真书，块的文字、id、分页点、注释引用、目录、页码表**逐字一致**。做法：在 `local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。
+
+### 3.4 字幕
+
+- srt：序号、`00:00:01,000 --> 00:00:04,000`、文字，空行分条。vtt：`WEBVTT` 开头，时间用 `.`，可以没有序号、可以有 cue 设置和 `NOTE`。
+- 去掉 `<i>`、`<b>`、`<c.xxx>`、`{\an8}` 这类样式标记，保留文字和换行。
+- 编码同 3.1。
+- 单元：一条一个，`Loc::Cue { index, start_ms, end_ms }`；读的时候可以按序号或时间段取。
+
+### 3.5 RTF（Mac 专属）
+
+- macOS：`/usr/bin/textutil -convert txt -stdout -- <文件>`（Pomelo 读 .doc 已经这样用），得到纯文字后照 txt 分段，`Loc::Lines`（行号指转出来的文字，读的说明里写清）。一次性子进程，不常驻。
+- 非 macOS：`unsupported`。
+- 只交文字，不留粗体、颜色。
+
+### 3.6 本机 HTML 文件：两种做法比较
+
+| 做法 | 好处 | 坏处 |
+| --- | --- | --- |
+| **A 引擎不解析，交 `other_engine`，提示用 engine-web 的 `web_extract`；App 接线时把 `.html` 直接路由给 engine-web**（推荐） | engine-txt 不依赖 engine-web（不会带上 HTTP、Tavily 那一套）；网页取正文只有一处实现 | 模型可能先找 `txt_read`，要多一次调用 |
+| B 开 feature `html`，依赖 engine-web 的取正文部分 | 一个工具读全部文字文件 | 两个引擎版本绑在一起；engine-web 的取正文要拆成单独的 feature，engine-web 那边多一份约束 |
+
+推荐 A：`txt_info` / `txt_read` 遇到 `.html`、`.htm`、`.xhtml`（不在 EPUB 里的）直接交 `other_engine`，`hint` 写「用 web_extract」；`docs/toolkit.md` 写明 App 把这几种扩展名路由到 engine-web。EPUB 里的 XHTML 照 3.3 自己读（要 id 和分页锚点，通用取正文给不了）。
+
+## 4. 位置约定和 find
+
+| 格式 | `Loc` | 给模型的写法 | 给人回跳 |
+| --- | --- | --- | --- |
+| txt、RTF | `Lines { first, last }` | 第 120 行 / 第 120–135 行 | 行号 |
+| Markdown | `Section { path, paragraph, first, last }` | 第一章 › 一、背景，第 3 段（第 40 行） | 行号 |
+| EPUB | `Epub { spine, file, chapter, paragraph, page }` | 第二章，第 14 段，第 110 页 | `file` + 最近的 id |
+| 字幕 | `Cue { index, start_ms, end_ms }` | #12 00:12:03,400 → 00:12:06,100 | 时间点 |
+
+- `txt_find` 照 engine-core §5：查询和单元都归一化后比，先整句、找不到再按词（几个词在同一个单元里），交回原样的前后文。
+- 范围参数先挑单元再找：`lines`、`section`（标题路径前缀）、`chapters`（目录序号或标题）、`cues`。
+- 在 engine-core 的 find 发出 tag 之前，单元和 `Loc` 先做好，find 那一 Phase 再接上。
+
+## 5. 从三家搬什么、怎么核对旧行为
+
+| 来源 | 搬什么 | 核对 |
+| --- | --- | --- |
+| Pith concept-engine `markup.rs`、`epub.rs` | 整套 EPUB 读取（v0.3） | 夹具和两本真书逐字一致（3.3） |
+| Pith `research/content.rs::decode` | 编码识别的顺序 | 同一批样本：UTF-8、带 BOM、GBK 结果一致；Big5 是改进，记成差别 |
+| Pomelo `youzi/files.rs::decode`、`split_text` | UTF-16 BOM、换行统一；Markdown 切节的边界 | 解出的文字一致；节的边界一致（6000 字一切的分段归 Pomelo 自己，留在 App） |
+| Peck `files.rs`、`harness/tools/fs.rs` | 不搬，接入时把文字文件的读取换成 engine-txt | 接入时对照：UTF-8 文件结果一致，GBK 文件从乱码变对 |
+
+留在 App 的：Pith 的段落角色和段落号（`text`）、中英对齐；Pomelo 的知识库分段（每段 6000 字）和存库；Peck 的文件树和预览大小限制。
+
+## 6. 样本和真实文件
+
+- **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB 3 / EPUB 2（v0.3，照 Pith `fixture.rs` 现拼，加页码表、注释、字体混淆、加密正文各一份）。
+- **真实文件**（`local/`，不进 Git，测试用环境变量指过去，没有就跳过）：GBK、Big5、UTF-16 的 txt 各几份；中文、英文、带页码表的 EPUB 各一两本（Pith 本机的 `local/wealth-of-nations/` 两本可以先复制过来）；几份真实的 Markdown 笔记和字幕。
+- 批量核对：`examples/probe`（或命令行 `engine-txt call txt_info`）把 `local/` 下每份文件读一遍，打印格式、编码、单元数、目录项数、页码来源，人看一遍。
+
+## 7. Mac 专属
+
+只有 RTF（`textutil`）。其余在 Linux 上能编译能测；`check.sh` 外另跑 `cargo check --target aarch64-unknown-linux-gnu --all-targets`。云端 Claude 不做 engine-txt（分工见「二」），Codex 在本机做。
+
+## 8. 还没定的
+
+- **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
+- Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
+- RTF 用 `textutil` 还是 AppKit 的 `NSAttributedString`（进程内，不起子进程，但要带 objc2-app-kit）：v0.2 Phase 4 实测两种速度再定；纯 Rust 的 RTF 解析库能做到跨平台，但中文 RTF（`\'xx` 加代码页）的覆盖要先验。
+- 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
+- 超长单行文本按句号切段的阈值（暂定 2000 字）：v0.2 用真实网文核对。
