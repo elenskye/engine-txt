@@ -15,6 +15,7 @@
 mod detect;
 mod encoding;
 mod error;
+mod find;
 mod loc;
 mod markdown;
 mod read;
@@ -22,6 +23,8 @@ mod rtf;
 mod subtitles;
 mod text;
 mod types;
+
+pub mod tools;
 
 #[cfg(feature = "samples")]
 pub mod samples;
@@ -32,8 +35,11 @@ pub use detect::detect;
 pub use encoding::{Decoded, decode};
 /// 取消和文字来源用 engine-core 的（`decisions/0002`）。
 pub use engine_core::find::Source;
+/// find 的问法和答法（engine-core 的）。
+pub use engine_core::find::{Found, Hit, Match, Query};
 pub use engine_core::{Cancel, Cancelled};
 pub use error::{Error, OtherFormat};
+pub use find::find;
 pub use loc::{Loc, timestamp};
 pub use read::{Excerpt, READ_CHARS, READ_CHARS_MAX, Span};
 pub use types::{

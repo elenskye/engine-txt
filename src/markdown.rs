@@ -327,6 +327,79 @@ fn outline(headings: &[Heading]) -> Vec<OutlineItem> {
     out
 }
 
+/// find 用的文字：一个 Markdown 单元去掉行内标记（`**`、`` ` ``、`[文字](链接)`、标题的 `#`、列表和引用的记号）后的文字，
+/// 外加每一小段在原文里的字节区间，命中后用 [`Plain::raw`] 换回原文的位置。
+pub(crate) struct Plain {
+    pub text: String,
+    /// （在 `text` 里的起点，原文的区间）
+    pieces: Vec<(usize, Range<usize>)>,
+}
+
+impl Plain {
+    pub(crate) fn new(raw: &str) -> Self {
+        let md = MdOptions::ENABLE_TABLES
+            | MdOptions::ENABLE_STRIKETHROUGH
+            | MdOptions::ENABLE_TASKLISTS
+            | MdOptions::ENABLE_FOOTNOTES;
+        let mut p = Plain {
+            text: String::new(),
+            pieces: vec![],
+        };
+        let push = |p: &mut Plain, s: &str, r: Range<usize>| {
+            p.pieces.push((p.text.len(), r));
+            p.text.push_str(s);
+        };
+        for (event, r) in Parser::new_ext(raw, md).into_offset_iter() {
+            match event {
+                Event::Text(t) | Event::Code(t) | Event::Html(t) => push(&mut p, &t, r),
+                Event::SoftBreak | Event::HardBreak => push(&mut p, "\n", r),
+                // 块和格子之间留一个换行，免得两边的字连成一个词
+                Event::End(
+                    TagEnd::Paragraph
+                    | TagEnd::Item
+                    | TagEnd::TableCell
+                    | TagEnd::TableRow
+                    | TagEnd::TableHead
+                    | TagEnd::Heading(_)
+                    | TagEnd::CodeBlock,
+                ) if !p.text.ends_with('\n') && !p.text.is_empty() => {
+                    push(&mut p, "\n", r.end..r.end)
+                }
+                _ => {}
+            }
+        }
+        p
+    }
+
+    /// `text` 里的字节区间 → 原文里的字节区间（原样照搬的小段精确到字，转义过的落在那一小段的起点）。
+    /// 末尾的字节落在多字节字中间时，由 `Unit::locate` 收回字边。
+    pub(crate) fn raw(&self, range: Range<usize>, raw: &str) -> Range<usize> {
+        let map = |at: usize| -> usize {
+            let k = self
+                .pieces
+                .partition_point(|(start, _)| *start <= at)
+                .saturating_sub(1);
+            let Some((start, r)) = self.pieces.get(k) else {
+                return 0;
+            };
+            let end = self.pieces.get(k + 1).map_or(self.text.len(), |(s, _)| *s);
+            let piece = &self.text[*start..end];
+            // 原文里这一小段（行内代码的原文带着反引号）里找它从哪起；找不到（转义、实体）就落在起点
+            match raw.get(r.clone()).and_then(|src| src.find(piece)) {
+                Some(off) => (r.start + off + (at - start)).min(r.end),
+                None => r.start,
+            }
+        };
+        let start = map(range.start);
+        let end = if range.end > range.start {
+            map(range.end - 1) + 1
+        } else {
+            start
+        };
+        start..end.max(start).min(raw.len())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +525,23 @@ mod tests {
             ("B", "C")
         );
         assert_eq!(d.outline[1].title, "D");
+    }
+
+    #[test]
+    fn plain_text_maps_back_to_the_source() {
+        let raw = "背景的第二段，有**粗体**和`代码`，\n见[链接](https://x.y)。";
+        let p = Plain::new(raw);
+        assert_eq!(p.text, "背景的第二段，有粗体和代码，\n见链接。\n");
+        let at = p.text.find("粗体和代码").unwrap();
+        let r = p.raw(at..at + "粗体和代码".len(), raw);
+        assert_eq!(&raw[r], "粗体**和`代码");
+        let at = p.text.find("链接").unwrap();
+        assert_eq!(&raw[p.raw(at..at + "链接".len(), raw)], "链接");
+        assert_eq!(Plain::new("## 一、背景").text, "一、背景\n");
+        assert_eq!(
+            Plain::new("| a | b |\n| - | - |\n| 1 | 2 |").text,
+            "a\nb\n1\n2\n"
+        );
     }
 
     #[test]

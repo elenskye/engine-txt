@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.2.0 在做**（2026-11-27 站主让本机 Claude 直接做 Phase 1、2）。Phase 1–4 完成，下一步 Phase 5（工具包与 find，engine-core v0.2.0 已经发了）。
+现在：**v0.2.0 在做**（2026-11-27 站主让本机 Claude 直接做 Phase 1、2）。Phase 1–5 完成，下一步 Phase 6（真实文件与收尾）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -28,7 +28,7 @@ App 那边每次接入是它自己的一个版本，程度到时问站主；同�
 | 2 txt 与编码 | 编码识别（design §3.1 的五步）、二进制判定、换行统一、空行分段和超长行切段、行号；`open` / `from_bytes`；和 Pith、Pomelo 旧 `decode` 的对照记录 | 每种编码的样本解对；GBK、Big5 不乱码；二进制报 `not_text`；Big5、GBK 和旧实现的差别写进对照记录 | 完成 |
 | 3 Markdown 与字幕 | `pulldown-cmark` 切单元（标题路径、本节第几段、起止行）、front matter、目录；srt、vtt 解析（去样式标记、按序号和时间取） | Markdown 节的边界和 Pomelo `split_text` 在样本上一致（Setext 标题的差别记下）；字幕时间点对 | 完成 |
 | 4 RTF 与转交 | macOS 上 `textutil` 读 RTF，Linux 交 `unsupported`；`.html`、`.htm`、`.xhtml`、PDF、Office 文件交 `other_engine` 并指到对应引擎；读的范围（行、标题、序号、时间）和 `max_chars` 截在段边上 | RTF 样本在 Mac 上读对；Linux 编译过；转交的提示对 | 完成 |
-| 5 工具包与 find（engine-core v0.2.0 已发） | `tools/` 下 `txt_info`、`txt_outline`、`txt_read`、`txt_find` 四份清单；`Toolkit` 实现；命令行 `engine-txt`（`src/bin/engine-txt.rs`）；`txt_find` 用 engine-core 的 `Finder` 扫单元、收窄位置；`docs/toolkit.md` 定稿 | 清单过 engine-core 的自检；每份清单的例子跑通；命令行 `tools`、`describe`、`call` 测试过；find 在 txt、Markdown、字幕上整句和按词都命中，位置对 | |
+| 5 工具包与 find（engine-core v0.2.0 已发） | `tools/` 下 `txt_info`、`txt_outline`、`txt_read`、`txt_find` 四份清单；`Toolkit` 实现；命令行 `engine-txt`（`src/bin/engine-txt.rs`）；`txt_find` 用 engine-core 的 `Finder` 扫单元、收窄位置；`docs/toolkit.md` 定稿 | 清单过 engine-core 的自检；每份清单的例子跑通；命令行 `tools`、`describe`、`call` 测试过；find 在 txt、Markdown、字幕上整句和按词都命中，位置对 | 完成 |
 | 6 真实文件与收尾 | 站主给的真实副本批量读一遍（编码、单元数、目录）；README、`CHANGELOG.md`、`HANDOFF.md`；Linux 编译检查 | `./scripts/check.sh` 过；真实文件的结果人看过；打 tag `v0.2.0` | |
 
 ## 用户验收清单

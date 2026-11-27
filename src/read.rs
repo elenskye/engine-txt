@@ -283,7 +283,7 @@ impl Document {
                     text = text
                         .char_indices()
                         .nth(skip)
-                        .map_or("", |(b, _)| &text[b..]);
+                        .map_or(&text[text.len()..], |(b, _)| &text[b..]);
                     column += skip;
                 }
             }
@@ -358,6 +358,41 @@ impl Document {
                 Some(Span::Lines { first, last })
             }
         }
+    }
+
+    /// 范围里每个单元要看的那一段：按行的两头只取范围里的行，从一行中间起的第一块从那个字起。
+    /// 交回（单元下标、文字、它在单元文字里的字节起点）；`txt_find` 在这些文字里找。
+    pub(crate) fn scoped(&self, span: Option<&Span>) -> Result<Vec<(usize, &str, usize)>, Error> {
+        let range = match span {
+            Some(s) => self.select(s)?,
+            None => 0..self.units.len(),
+        };
+        let clamp = match span {
+            Some(Span::Lines { first, last }) => Some((*first, *last)),
+            Some(Span::Column { line, last, .. }) => Some((*line, *last)),
+            _ => None,
+        };
+        let mut out = vec![];
+        for i in range.clone() {
+            let unit = &self.units[i];
+            let (mut text, _) = clamped(unit, clamp);
+            if let Some(Span::Column { line, column, .. }) = span {
+                let col = self.column_of(i);
+                if i == range.start && self.on_line(i, *line) && *column as usize > col + 1 {
+                    let skip = *column as usize - 1 - col;
+                    text = text
+                        .char_indices()
+                        .nth(skip)
+                        .map_or(&text[text.len()..], |(b, _)| &text[b..]);
+                }
+            }
+            if text.is_empty() {
+                continue;
+            }
+            let offset = text.as_ptr() as usize - unit.text.as_ptr() as usize;
+            out.push((i, text, offset));
+        }
+        Ok(out)
     }
 
     /// 第 `i` 个单元是不是只在第 `line` 行（一行切开的块）。
