@@ -26,6 +26,7 @@
 | `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
 
 - **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
+- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、章数、页码来源和页数，Markdown 的 `tags`。
 - **出错**（除 engine-core 的通用种类外）：
 
   | 种类 | 一句中文 | 给模型的下一步 | 重试 |
@@ -96,6 +97,19 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - **find**（v0.2 Phase 5，`src/find.rs`）：`engine_txt::find(&doc, &query, span, &cancel) -> Found<Loc>`，问法和答法是 engine-core 的（`Query`、`Found`、`Hit`、`Match` 从本引擎根上再导出）；范围用 `Document::select` 挑单元，按行的两头只看范围里的行。
 - **工具包**（v0.2 Phase 5，`src/tools.rs`）：`engine_txt::tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-txt.rs`。
 - 公开的枚举都标 `#[non_exhaustive]`，以后加格式、加种类不算破坏接口。
+- **v0.3.0 要加的**（草案，Phase 1 定稿，`decisions/0006`）：
+
+  ```rust
+  pub struct Unit { /* 原有的 */ pub links: Vec<Link>, pub html: Option<HtmlHints> }
+  pub struct Link { pub at: usize, pub kind: LinkKind, pub target: String, pub text: String }  // at：在 text 里的字节位置
+  pub enum LinkKind { Wiki, Embed, Link, Image }          // [[目标]] / [[目标|字]]、![[…]]、[字](地址)、![](图片或附件)
+  pub struct HtmlHints { pub tag: String, pub ancestors: Vec<String>, pub semantics: Vec<String>, pub emphatic: bool }  // EPUB 才有
+  pub struct Meta { /* 原有的 */ pub tags: Vec<String>, pub warnings: Vec<String> }   // tags：Markdown 正文里的 #标签；warnings：EPUB 读的时候跳过的东西
+  pub enum Span { /* 原有的 */ Pages { first: String, last: String } }             // 纸书页码，按页码表的顺序
+  pub enum UnitKind { /* 原有的 */ Callout { kind: CalloutKind } }                 // > [!NOTE] 等五种
+  ```
+
+  都是加，不改已有的；`Unit`、`Meta` 加字段对 App 只是多了可读的东西。
 
 ## 3. 各格式的细节
 
@@ -130,19 +144,20 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - 和 Pomelo `split_text` 的对照见 `docs/compare-markdown.md`：本仓库的真实文档节边界一样；Setext、缩进代码、front matter 里的 `#`、HTML 块里的 `#` 四种写法 Pomelo 判错。
 - find 比的是去掉行内标记后的文字（`markdown::Plain`：pulldown-cmark 再解一遍单元，只留文字、行内代码和 HTML，块和格子之间留换行，每一小段记着原文的字节区间），所以 `有**粗体**和` 这种整句也能找到；交回的前后文也是去掉标记的，位置照原文换算。标题的 `{#id}`（VitePress、Hugo、pandoc 的写法）不进标题，放进单元的 `ids`。
 
-### 3.3 EPUB：从容器到块（v0.3）
+### 3.3 EPUB：从容器到块（v0.3，计划，`decisions/0006`）
 
-整套从 Pith concept-engine 搬：`markup`（容错 XML）原样搬，`epub`（`read`、`resolve`、`note_marker`、`block_with_id`、`note_targets`）搬过来去掉和概念研究有关的部分。
+整套从 Pith concept-engine 搬（`crates/concept-engine/src/markup.rs` 504 行、`epub.rs` 857 行）：`markup`（容错 XML：认 HTML 实体、自闭合、没关上的标签，从不失败）原样搬；`epub`（`read`、`resolve`、`note_marker`、`block_with_id`、`note_targets`）搬过来，结果换成本引擎的单元。哪块是正文、旁注、注释、导读，段落号怎么编（Pith `text.rs`）留在 Pith。
 
-1. 压缩包（`zip`）→ `META-INF/container.xml` → OPF。
-2. OPF：元数据（书名、作者、语言、出版者、日期、标识）、清单、书脊。
-3. 目录：EPUB 3 的 nav，没有就 EPUB 2 的 ncx。
-4. 页码表，按这个顺序取：EPUB 3 `page-list` → EPUB 2 `page-map.xml` → ncx 的 `pageList` → 正文里的分页锚点；`meta.page_source` 记从哪来。拆分过的文件名（`*_split_NNN`）照 Pith 的办法对上。
-5. 每份正文 → 块：文字、id、段内分页点、注释引用（上标的「［1］」不进正文，记下位置、标记和指向）。
-6. 单元的 `chapter` 用目录里最近的标题；`paragraph` 是这一章里的第几块正文（不算标题），不做 Pith 那种「哪段是旁注、导读」的角色判断。
-7. 有版权保护：`META-INF/encryption.xml` 里加密了正文文件 → `drm`。只混淆了字体（IDPF / Adobe 字体混淆）不算，照常读。
+1. 压缩包（`zip`，只读、deflate）→ `META-INF/container.xml` → OPF。解压有上限（单个文件、总量），超了报 `too_large`，防压缩炸弹。
+2. OPF：元数据（书名、作者、语言、出版者、日期、标识）、清单、书脊（`linear="no"` 的不读，照 Pith）。
+3. 目录：EPUB 3 的 nav，没有就 EPUB 2 的 ncx → `outline`（层级照目录，`loc` 是目录项指到的那一块）。
+4. 页码表，按这个顺序取：EPUB 3 `page-list` → ncx 的 `pageList` → EPUB 2 `page-map.xml` → 正文里的分页锚点（`id="page_12"` 这类）；`meta.page_source` 记从哪来。拆分过的文件名（calibre 的 `*_split_NNN`）照 Pith 的办法对上；对不上的进 `meta.warnings`。
+5. 每份正文 → 块 → 单元：文字（空白合并，照 Pith 的 `Builder`）、`ids`、段内分页点（`breaks`）、注释引用（`noterefs`：上标的「［1］」不进正文，记下位置、标记和指向），位置从 Pith 的「按字」换成本引擎的「按字节」。`Unit.html` 带上 Pith `Block` 的 `tag`、`ancestors`、`semantics`、`emphatic`，Pith 接入时照旧判断角色。单元种类：`h1`–`h6` 是标题，`li` 列表项，`blockquote` 引用，`pre` 代码，表格的格子按 Pith 的读法，别的是段落。
+6. 位置 `Loc::Epub { spine, file, chapter, paragraph, page }`：`spine` 是读进来的书脊第几项（从 1 起）；`chapter` 是这一块之前最近的目录项的标题；`paragraph` 是这一章里第几块（不算标题）；`page` 是这一块开头所在的纸书页码，命中后 `Unit::locate` 按段内分页点精确到命中处。
+7. 版权保护：`META-INF/encryption.xml` 里加密了正文文件 → `drm`；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。
+8. 读和找（Phase 4）：`section` 按目录读（目录序号或标题路径），一节到下一个同级或上级目录项为止；`pages`（纸书页码，如 `"110-115"`、`"iv-x"`）按页码表的顺序挑，两头的单元在段内分页点截开；没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。`txt_read` 的位置标记写「〔第二章，第 14 段，第 110 页〕」；接着读的 `next` 用书脊项 + 块，写法在 Phase 4 定。
 
-核对：搬过来以后，Pith 现有的夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）和两本真书，块的文字、id、分页点、注释引用、目录、页码表**逐字一致**。做法：在 `local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。
+核对（Phase 3）：Pith 现有的三份夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）、两本真书（Pith 本机 `local/wealth-of-nations/` 的企鹅英文版和杨敬年中译本）、站主给的书，块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源**逐字一致**。做法：`local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。不一致的写进 `docs/compare-epub.md`；是 Pith 的错的，引擎不跟着错，接 Pith 那一版交站主定。
 
 ### 3.4 字幕（v0.2 Phase 3 定稿，`src/subtitles.rs`）
 
@@ -169,6 +184,28 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 | B 开 feature `html`，依赖 engine-web 的取正文部分 | 一个工具读全部文字文件 | 两个引擎版本绑在一起；engine-web 的取正文要拆成单独的 feature，engine-web 那边多一份约束 |
 
 推荐 A：`txt_info` / `txt_read` 遇到 `.html`、`.htm`、`.xhtml`（不在 EPUB 里的）直接交 `other_engine`，`hint` 写「用 web_extract」；`docs/toolkit.md` 写明 App 把这几种扩展名路由到 engine-web。EPUB 里的 XHTML 照 3.3 自己读（要 id 和分页锚点，通用取正文给不了）。
+
+### 3.7 Pomelo 的 Markdown 写法（v0.3，计划，`decisions/0006`）
+
+站主的笔记以 Pomelo「见字如面」的写法为准（规则在 Pomelo 的 `src-tauri/src/modules/tags.rs`、`modules/links.rs`、`modules/articles/export.rs`、`src/modules/articles/bear.ts`，只读参考）：CommonMark 加 Bear 的几样，导出的 Markdown 照原样。
+
+| 写法 | 例子 | engine-txt 怎么读 |
+| --- | --- | --- |
+| 标题、第一行是一级标题 | `# 夜航西飞读后` | 照旧；书名取第一个一级标题 |
+| 正文里的标签 | `#读书`、`#读书/小说` | `meta.tags`（照 `tags.rs`：在开头或空白后、到空白或 `#` 为止，尾部 `/` 去掉，非空、不超过 50 字、不以 `/` 开头、没有 `//`；代码里的不算），去重、按出现顺序；`# 标题`（有空格）是标题不是标签 |
+| 柚子链接 | `[[摸鱼读读/夜航西飞]]`、`[[念念不忘/2026-11-02 21:14]]`、`[[文章标题]]`、`[[目标\|字]]` | `Unit.links`（`Wiki`，`target` 是 `模块名/名字` 原样、`text` 是显示的字）；find 比的字是显示的字；模块名、改名、反向链接归 Pomelo |
+| 嵌入 | 单独一段 `![[念念不忘/…]]` | `Unit.links`（`Embed`）；导出时 Pomelo 已经换成引用，读到的多半是引用 |
+| 图片和附件 | `![](夜航西飞读后/图1.png)`、`[附件](夜航西飞读后/书摘.pdf)` | `Unit.links`（`Image` / `Link`，相对路径原样） |
+| 高亮 | `==重点==`、`==🟢重点==`（🟢🔴🔵🟡🟣 五种色块） | find 比的字去掉 `==` 和色块 |
+| 下划线、删除线 | `~下划线~`、`~~删除~~` | find 比的字去掉记号（pulldown 认成删除线，字照留） |
+| 提示框 | `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]` | `UnitKind::Callout { kind }`；find 比的字去掉记号 |
+| 公式 | `$E=mc^2$`、`$$…$$` | 开 pulldown 的公式；find 比的字是公式原文 |
+| 图 | ` ```mermaid ` | 代码块 |
+| 折叠记号 | 行尾 `<!-- {"fold":true} -->` | 不进标题、不进 find 比的字 |
+| 图标 | `:pm-star:` | find 比的字去掉 |
+| 转义 | `\[`、`\|` | 照 CommonMark |
+
+核对（Phase 5）：照抄 Pomelo 取标签（`tags_in`）、认链接的函数进 `tests/legacy.rs`，在见字如面样本和站主的笔记上比；v0.2 的节边界对照不变。
 
 ## 4. 位置约定和 find
 
@@ -208,4 +245,6 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 - **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
-- 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
+- 字体混淆、DRM 的判定细节：v0.3 Phase 2 用样本、Phase 6 用站主的书核对。
+- EPUB 接着读的 `next` 怎么写（书脊项 + 块）：v0.3 Phase 4 定。
+- 搬过来时发现 Pith 读错的地方：引擎不跟着错，记进 `docs/compare-epub.md`，接 Pith 那一版问站主。

@@ -6,27 +6,16 @@
 
 ## 现在在哪
 
-v0.2.0 做完、打了 tag `v0.2.0`（本机，等站主推）。txt、Markdown、字幕、RTF（macOS）能读；按范围读一段；统一的 `txt_find`；工具包 `txt_info`、`txt_outline`、`txt_read`、`txt_find` 和命令行 `engine-txt`。下一步 v0.3.0 EPUB，先写 Phase 计划。
+v0.2.0 已发版（tag `v0.2.0`，站主已推）。**这一轮：写了 v0.3.0 的计划，没动代码。**
 
-这一轮（Phase 5、6 和前几期的待办）：
-
-- **Phase 5**（commit `c477058`）：`tools/` 四份清单、`src/tools.rs`（`toolkit`、`manifest`、`call`；错误带引擎自己的细节；读出原文的结果都带「文件里的文字是资料」一句，原文包在 `<file-text>` 里）、`src/find.rs`（`engine_txt::find`：范围挑单元，Markdown 去掉行内标记再比，`Unit::locate` 收窄位置）、`src/bin/engine-txt.rs`、`docs/toolkit.md` 定稿。
-- **前几期的待办**：Markdown 跨行内标记的整句现在找得到（`markdown::Plain`）；按时间读字幕时跳过没按时间排、夹在中间的不重叠的条；标题的 `{#id}` 不进标题、放进 `ids`。
-- **Phase 6**（这一笔）：站主让本机 Claude 从网上找公开材料（来源和许可证见 `local/SOURCES.md`，不进 Git）：两版《红楼梦》（Gutenberg 繁体、网文排版简体，公有领域）和本机转出的 GBK + CRLF、Big5、UTF-16 副本；Blender《Sintel》《Tears of Steel》的社区字幕（有 GBK、UTF-16 的）；web-platform-tests 的 WebVTT；LibreOffice、pandoc 的 RTF；Vue 中文文档、Rust 中文书、Rust 博客、CommonMark README。真实材料逼出来的改动：
-  - 中文 txt 的分段（`decisions/0005`）：中文硬折行的块里，一行缩进也分段，短行后面另起一段——章回标题、「（本章完）」、诗句不再和上一段拼在一起。
-  - srt 改成按行找时间行：《Tears of Steel》中文字幕在序号、时间、文字之间都空一行，原来按空行分块拆错（0 条）；繁体那份原来少认一条。
-  - RTF 让 textutil 写 UTF-16（pandoc 的 `unicode.rtf` 有没配对的代理，写 UTF-8 会失败），一行一段（原来整份一段）。
-- 核对（`tests/real_files.rs`，`ENGINE_TXT_LOCAL` 指向 `local/` 才跑）：编码副本和原文分出的单元逐字一样；三份小说各随机截 300 段原文、照着打去找，900 段全在原处整句找到（含用简体找繁体）；「林黛玉」整本 20 处（18 处在一行里、2 处被换行拆开，Python 数过）都找到；真实 srt 的时间行全认出来；68 份 `local/` 文件顺着 `next` 都读得到底。
-- 速度（release，命令行一次调用含读文件、解码、分段）：1.7 MB 的 GBK 小说 `txt_info` 0.17 秒、整本 `txt_find` 0.21 秒、`txt_read` 0.15 秒；字幕 0.02 秒。
-
-改的文件：`Cargo.toml`、`Cargo.lock`、`tools/*.json`、`src/{lib,tools,find,read,text,markdown,subtitles,rtf}.rs`、`src/bin/engine-txt.rs`、`tests/{tools,real_files,legacy,txt}.rs`、`docs/{design,toolkit,compare-markdown}.md`、`docs/decisions/0005`、`README.md`、`ROADMAP.md`、`CHANGELOG.md`、`THIRD_PARTY.md`、本文件。
+- 站主用提问定了 v0.3.0（`docs/decisions/0006`）：本机 Claude 直接做；EPUB 加 `pages`（纸书页码）范围；EPUB 单元带 HTML 线索、角色判断留在 App；Markdown 以 Pomelo 见字如面的写法为基准；标签和链接单独交出来（`meta.tags`、`Unit.links`）；站主给自己的笔记和 EPUB，不用脱敏。
+- 读了 Pith concept-engine（`epub.rs` 857 行、`markup.rs` 504 行、`fixture.rs`、`tests/real_books.rs`）和 Pomelo 见字如面的写法（`modules/tags.rs`、`modules/links.rs`、`modules/articles/export.rs`、`src/modules/articles/bear.ts`），都只读。pulldown-cmark 0.13 已经认双链、公式、GFM 提示框，要自己做的只有 `==高亮==` 和色块、`:pm-图标:`、标签。
+- `ROADMAP.md`「v0.3.0」：六期（类型与样本 → EPUB 读取 → 和 Pith 逐字对照 → EPUB 的读和找 → Pomelo 的 Markdown 写法 → 真实文件与收尾），每期做完停下等「进入下一期」；「站主给的资料」一表；用户验收清单的 v0.3.0 一条。
+- `docs/design.md`：§2 加了 v0.3.0 要加的接口（草案）、§3.3 EPUB 重写、新 §3.7 Pomelo 的 Markdown 写法、§1 和 §8 补了几条。
 
 ## 测试
 
-- `./scripts/check.sh`：通过（fmt、test、clippy，带不带 `samples` 两组）。
-- `ENGINE_TXT_LOCAL=$PWD/local cargo test --features samples -- --nocapture`：通过（含 `real_files` 7 项、`legacy` 4 项）。
-- `cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples`：通过，没有警告。
-- 命令行：`tests/tools.rs` 跑 `tools`、`describe`、`call`（成功、工具出错退出码 1、参数错退出码 2）；四份清单的例子都跑通。
+这一轮只改文档，没跑 `./scripts/check.sh`（代码没动，v0.2.0 发版时通过）。
 
 ## 未完成与已知问题
 
@@ -37,23 +26,21 @@ v0.2.0 做完、打了 tag `v0.2.0`（本机，等站主推）。txt、Markdown�
 
 ## 等站主
 
-1. **推送**（engine-core `v0.2.0` 早已在 GitHub 上，直接推 engine-txt）：
+1. **看 v0.3.0 的计划**：`ROADMAP.md`「v0.3.0」和 `docs/design.md` §3.3、§3.7，看过说「开工」（或要改哪里）。
+2. **放资料**（Phase 2 起用；放 `local/`，不进 Git）：
 
    ```bash
-   git -C ~/Documents/GitHub/personal-engine-studio/engine-txt push origin main --tags
-   ```
-
-2. **验收**（不挡开发）：`ROADMAP.md`「用户验收清单」v0.2.0 那条，四条命令跑一遍看中文读起来顺不顺；方便的话换成自己的一份 GBK 小说和一份 Markdown 笔记。
-3. **v0.3.0 EPUB 要的书**：Pith 本机的两本复制过来；最好再有一本带纸书页码的中文正版 EPUB：
-
-   ```bash
-   mkdir -p ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub
+   mkdir -p ~/Documents/GitHub/personal-engine-studio/engine-txt/local/md/pomelo ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub
    ```
 
    ```bash
    cp ~/Documents/GitHub/pith/local/wealth-of-nations/*.epub ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub/
    ```
 
+   - **笔记**：Pomelo → 见字如面 → 选一个标签或「全部」→ 导出 → Markdown，存到一个文件夹，把整个文件夹（带附件文件夹）拷进 `local/md/pomelo/`。有标签、柚子链接、嵌入的笔记、高亮、提示框、公式的最好。
+   - **电子书**：自己的 EPUB 放进 `local/epub/`：中文、英文各一两本；最好有一本出版社正版、带纸书页码的；有一本带版权保护的也行（核对报 `drm`）。
+3. **验收**（不挡开发）：v0.2.0 那条还在 `ROADMAP.md`「用户验收清单」。
+
 ## 下一轮
 
-v0.3.0 EPUB：先在 `ROADMAP.md` 写 Phase 计划（设计稿 §3.3：从 Pith concept-engine 搬 `markup`、`epub`，逐字对出不变；`txt_find`、`txt_outline` 覆盖 EPUB；`drm`），站主看过再做。站主说开工再开。
+站主说开工后做 v0.3.0 Phase 1：类型与样本（版本号改 0.3.0；`Unit.links`、`Unit.html`、`Meta.tags`、`Meta.warnings`、`Span::Pages`、`UnitKind::Callout`；`zip` 依赖；`markup.rs` 原样搬来；EPUB 和见字如面写法的生成样本）。做完停下等「进入下一期」。
