@@ -75,7 +75,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 ```
 
 - **front matter** 不进单元，放 `meta.front_matter`（`raw`、顶层的 `fields`、起止行）。
-- **`Cancel`、`Source`**：engine-core v0.2.0 发 tag 之前先在本引擎里放同形状的占位（`decisions/0002`），钉上 tag 后换成 `pub use engine_core::…`，调用方写法不变。
+- **`Cancel`、`Cancelled`、`Source`** 是 engine-core 的（钉 tag `v0.2.0`），从本引擎根上再导出（`decisions/0002`）。
 - **读和 find 共用单元**：`txt_read` 按范围挑单元拼出文字；`txt_find` 把单元一个个交给 engine-core 的 `Finder`，命中后用 `Unit::locate` 收窄位置。
 - **长文件**：单元一次全读进来；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
 - **错误**：`Error::{NotText, UnknownEncoding, BadEncodingName, OtherEngine(OtherFormat), Drm, Damaged, BadRange, TooLarge, Unsupported, Cancelled, Io}`，`Display` 一句中文、不带路径；`kind()`、`hint()`、`retry()` 就是工具清单出错表里的三列，工具包那一 Phase 直接映射成 engine-core 的 `ToolError`。`OtherFormat::{Html, Pdf, Word, Sheet, Slides, Image}` 带 `engine()`、`tool()`（`web_extract`、`pdf_read`……）。
@@ -93,14 +93,14 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
    - 为什么不只看 0 字节：纯中文的 UTF-16 几乎没有 0 字节（真实样本 110 字节里只有 2 个）。为什么不只看「像不像汉字」：GBK、Big5、Latin 的字节按 UTF-16 读，大多也落在汉字区；锚点要 0、0x01、0x02、0xFF 这样的字节才拼得出来，旧编码的文字里几乎没有。
    - 要在二进制判定和 UTF-8 之前：英文多的 UTF-16 满是 0 字节，又是合法的 UTF-8。
 4. 二进制：前 16 KB 里 NUL 超过 1% → `not_text`。
-5. 整份是合法 UTF-8 → UTF-8（`valid`）；只有 7 位字节、带 ESC 的，chardetng 认成 ISO-2022-JP 就按它。
+5. 整份是合法 UTF-8 → UTF-8（`valid`）；只有 7 位字节、带 ESC 的，chardetng 认成 ISO-2022-JP 就按它；只有 7 位字节、带 `~{` 的，照 HZ（RFC 1843）解得通（每个 GB 段都用 `~}` 关上、字节在 0x21–0x7E、GB2312 解得出）就按 HZ（`pattern`，encoding_rs 不支持，本引擎自己解）。
 6. XML 开头声明了编码（`<?xml … encoding="gb2312"?>`）→ 照声明（`declared`），替换符超过 1% 就往下走。
 7. `chardetng` 猜（`guess`，喂前 1 MB）：GBK（按 GB18030 解）、Big5、Shift_JIS、EUC-KR、Windows-125x 等；解出来替换符超过 1% 或含 NUL → `unknown_encoding`。
 
 - `guessed()` = `pattern` 或 `guess`。`replaced` 记着解不出、换成 U+FFFD 的字数（指定的编码不对时照样交回，模型看得到）。
 - 统一换行（`\r\n`、`\r` → `\n`），去掉开头的 BOM；其余一个字不改。原文的换行记在 `meta.newline`。
-- 不支持 HZ（`~{…~}` 的 7 位编码，Usenet 年代的）：它是合法的 ASCII，按 UTF-8 原样交回。
-- **段**（`src/text.rs`）：空行（只有空白，含全角空格）分段，记起止行。一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的（网文常见）在 2000 字以内找最后一个句末（。！？；… 和后面的引号、括号；英文句号要跟空白）切，找不到才在第 2000 字处硬切。切出来的每块都是原文里连续的一段，行号照原文。
+- HZ 也能指定（`hz-gb-2312`），格式不对的地方换成替换符。
+- **段**（`src/text.rs`）：空行（只有空白，含全角空格）分段，记起止行。一块里有两行以上段首缩进的（行首是全角空格，或两个以上半角空格后接非 ASCII 的字；没有空行、一行一段的中文小说），在每个缩进的行前分段，没缩进的行算上一段的折行；代码和英文的缩进不算。一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的（网文常见）在 2000 字以内找最后一个句末（。！？；… 和后面的引号、括号；英文句号要跟空白）切，找不到才在第 2000 字处硬切。切出来的每块都是原文里连续的一段，行号照原文。
 - 速度：20 MB 的 GBK 小说（23 万行）release 下 0.5 秒，内存约 126 MB。
 - 和 Pith、Pomelo 旧 `decode` 的对照见 `docs/compare-decode.md`。
 
@@ -188,4 +188,4 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
 - RTF 用 `textutil` 还是 AppKit 的 `NSAttributedString`（进程内，不起子进程，但要带 objc2-app-kit）：v0.2 Phase 4 实测两种速度再定；纯 Rust 的 RTF 解析库能做到跨平台，但中文 RTF（`\'xx` 加代码页）的覆盖要先验。
 - 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
-- 超长段落切段的阈值（2000 字）和「行首两个全角空格是不是新段」：v0.2 Phase 6 用真实网文核对（现在没有空行的小说按整行装成 2000 字一块，不按行首缩进分段）。
+- 超长段落切段的阈值（2000 字）和段首缩进的认法：v0.2 Phase 6 用真实网文核对。

@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::cancel::{Cancel, Source};
 use crate::loc::{self, Loc};
+use crate::{Cancel, Source};
 
 /// 文件大小的默认上限：200 MB。
 pub const DEFAULT_MAX_BYTES: u64 = 200 * 1024 * 1024;
@@ -141,7 +141,7 @@ pub enum DetectedBy {
     Valid,
     /// 文件里声明的（XML 开头的 `encoding="…"`）。
     Declared,
-    /// 没有 BOM 的 UTF-16，按字节规律认的。
+    /// 按字节规律认的：没有 BOM 的 UTF-16、HZ。
     Pattern,
     /// chardetng 猜的。
     Guess,

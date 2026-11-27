@@ -4,7 +4,7 @@
 
 | 名称 | 版本 | 许可证 | 用途 | 链接 |
 | --- | --- | --- | --- | --- |
-| `engine-core` | 计划（tag `v0.2.0`） | UNLICENSED（站主自己的） | 工具清单、调用、命令行、find、取消 | [repo](https://github.com/elenskye/engine-core) |
+| `engine-core` | tag `v0.2.0` | UNLICENSED（站主自己的） | 取消、文字来源（`Cancel`、`Source`）；工具清单、调用、命令行、find（Phase 5） | [repo](https://github.com/elenskye/engine-core) |
 | `encoding_rs` | `^0.8.35` | (Apache-2.0 OR MIT) AND BSD-3-Clause | BOM、GBK / GB18030、Big5、Shift_JIS、UTF-16 解码；生成样本时编码（最新的 0.8.44 要 Rust 1.88，本仓库 `rust-version` 是 1.85，先用 0.8.35） | [crate](https://crates.io/crates/encoding_rs) |
 | `chardetng` | `^1.0.0` | Apache-2.0 OR MIT | 没有 BOM、不是 UTF-8 时猜编码 | [crate](https://crates.io/crates/chardetng) |
 | `serde` | `^1.0.229` | MIT OR Apache-2.0 | 位置、单元、元数据序列化成 JSON（find 的命中、工具结果） | [crate](https://crates.io/crates/serde) |

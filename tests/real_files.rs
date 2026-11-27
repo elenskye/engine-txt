@@ -42,16 +42,13 @@ fn label_of(dir: &str) -> Option<&'static str> {
         "utf-16" | "utf-8-sig" => return None, // 有 BOM，照 BOM
         "utf-8" => "utf-8",
         "shift_jis" | "cp932" => "shift_jis",
-        "hz-gb-2312" => "hz-gb-2312", // encoding_rs 不支持，强制解会报错，落进 KNOWN_MISSES
+        "hz-gb-2312" => "hz-gb-2312",
         _ => return None,
     })
 }
 
 /// 已知认不出的，和原因。
-const KNOWN_MISSES: &[(&str, &str)] = &[(
-    "hz-gb-2312-zh/usenet_3be5ab074e86.txt",
-    "HZ 是 7 位编码，encoding_rs 不支持，当 UTF-8 原样交回",
-)];
+const KNOWN_MISSES: &[(&str, &str)] = &[];
 
 #[test]
 fn chardet_samples_decode_like_their_label() {

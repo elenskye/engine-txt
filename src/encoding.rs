@@ -1,10 +1,10 @@
 //! 编码识别和解码（`docs/design.md` §3.1）。
 //!
-//! 顺序：指定 → BOM → 没有 BOM 的 UTF-16 → 二进制判定 → 合法 UTF-8（含 7 位的 ISO-2022-JP）
+//! 顺序：指定 → BOM → 没有 BOM 的 UTF-16 → 二进制判定 → 合法 UTF-8（含 7 位的 ISO-2022-JP、HZ）
 //! → XML 声明的编码 → chardetng 猜。解完统一换行、去掉开头的 BOM，别的一个字不改。
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
-use encoding_rs::{Encoding as Enc, ISO_2022_JP, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
+use encoding_rs::{Encoding as Enc, GBK, ISO_2022_JP, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
 
 use crate::{DetectedBy, Encoding, Error, Newline};
 
@@ -39,6 +39,14 @@ pub fn decode(bytes: &[u8], encoding: Option<&str>) -> Result<Decoded, Error> {
 fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encoding), Error> {
     // 1. 指定
     if let Some(label) = given.map(str::trim).filter(|l| !l.is_empty()) {
+        if is_hz_label(label) {
+            return Ok(finish(
+                hz(bytes, false).unwrap_or_default(),
+                HZ,
+                DetectedBy::Given,
+                false,
+            ));
+        }
         let enc = Enc::for_label(label.as_bytes())
             .filter(|e| *e != REPLACEMENT)
             .ok_or_else(|| Error::BadEncodingName(label.to_string()))?;
@@ -49,7 +57,12 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
             Some((b, len)) if b == enc => (enc.decode_without_bom_handling(&bytes[len..]).0, true),
             _ => (enc.decode_without_bom_handling(bytes).0, false),
         };
-        return Ok(finish(text.into_owned(), enc, DetectedBy::Given, bom));
+        return Ok(finish(
+            text.into_owned(),
+            enc.name(),
+            DetectedBy::Given,
+            bom,
+        ));
     }
     // 2. BOM
     if let Some((enc, len)) = Enc::for_bom(bytes) {
@@ -57,12 +70,12 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
             .decode_without_bom_handling(&bytes[len..])
             .0
             .into_owned();
-        return Ok(finish(text, enc, DetectedBy::Bom, true));
+        return Ok(finish(text, enc.name(), DetectedBy::Bom, true));
     }
     // 3. 没有 BOM 的 UTF-16（要在二进制判定和 UTF-8 之前：ASCII 多的 UTF-16 满是 0 字节，也是合法的 UTF-8）
     if let Some(enc) = utf16_without_bom(bytes) {
         let text = enc.decode_without_bom_handling(bytes).0.into_owned();
-        let e = finish(text, enc, DetectedBy::Pattern, false);
+        let e = finish(text, enc.name(), DetectedBy::Pattern, false);
         if acceptable(&e.0, &e.1) {
             return Ok(e);
         }
@@ -78,14 +91,25 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
                 .decode_without_bom_handling(bytes)
                 .0
                 .into_owned();
-            return Ok(finish(text, ISO_2022_JP, DetectedBy::Valid, false));
+            return Ok(finish(text, ISO_2022_JP.name(), DetectedBy::Valid, false));
         }
-        return Ok(finish(s.to_string(), UTF_8, DetectedBy::Valid, false));
+        // 只有 7 位字节、带 `~{` 的可能是 HZ
+        if bytes.is_ascii() && s.contains("~{") {
+            if let Some(text) = hz(bytes, true) {
+                return Ok(finish(text, HZ, DetectedBy::Pattern, false));
+            }
+        }
+        return Ok(finish(
+            s.to_string(),
+            UTF_8.name(),
+            DetectedBy::Valid,
+            false,
+        ));
     }
     // 6. XML 开头声明的编码
     if let Some(enc) = xml_declared(bytes) {
         let text = enc.decode_without_bom_handling(bytes).0.into_owned();
-        let e = finish(text, enc, DetectedBy::Declared, false);
+        let e = finish(text, enc.name(), DetectedBy::Declared, false);
         if acceptable(&e.0, &e.1) {
             return Ok(e);
         }
@@ -93,7 +117,7 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
     // 7. 猜
     let enc = guess(bytes);
     let text = enc.decode_without_bom_handling(bytes).0.into_owned();
-    let e = finish(text, enc, DetectedBy::Guess, false);
+    let e = finish(text, enc.name(), DetectedBy::Guess, false);
     if acceptable(&e.0, &e.1) {
         Ok(e)
     } else {
@@ -101,17 +125,117 @@ fn detect_and_decode(bytes: &[u8], given: Option<&str>) -> Result<(String, Encod
     }
 }
 
-fn finish(text: String, enc: &'static Enc, by: DetectedBy, bom: bool) -> (String, Encoding) {
+fn finish(text: String, name: &str, by: DetectedBy, bom: bool) -> (String, Encoding) {
     let replaced = text.chars().filter(|c| *c == '\u{fffd}').count();
     (
         text,
         Encoding {
-            name: enc.name().to_string(),
+            name: name.to_string(),
             by,
             bom,
             replaced,
         },
     )
+}
+
+/// HZ 的名字（encoding_rs 不支持，本引擎自己解）。
+const HZ: &str = "HZ-GB-2312";
+
+fn is_hz_label(label: &str) -> bool {
+    ["hz-gb-2312", "hz", "hz-gb2312"]
+        .iter()
+        .any(|l| label.eq_ignore_ascii_case(l))
+}
+
+/// HZ（RFC 1843）：7 位字节，`~{` 进 GB2312、`~}` 回 ASCII，`~~` 是 `~`，行尾的 `~` 是续行。
+///
+/// `strict` 时格式不对（有 8 位字节、GB 段里的字节不在 0x21–0x7E、解不出、一个 GB 段都没有）交 `None`；
+/// 不严格时（调用方指定了 HZ）解不出的换成替换符。
+fn hz(bytes: &[u8], strict: bool) -> Option<String> {
+    let mut out = String::with_capacity(bytes.len());
+    let mut run: Vec<u8> = vec![];
+    let mut gb = false;
+    let mut runs = 0;
+    let flush = |run: &mut Vec<u8>, out: &mut String| -> bool {
+        if run.len() % 2 == 1 && strict {
+            return false;
+        }
+        let ok = match GBK.decode_without_bom_handling_and_without_replacement(run) {
+            Some(s) => {
+                out.push_str(&s);
+                true
+            }
+            None => {
+                out.push_str(&GBK.decode_without_bom_handling(run).0);
+                !strict
+            }
+        };
+        run.clear();
+        ok
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            if strict {
+                return None;
+            }
+            out.push('\u{fffd}');
+            i += 1;
+            continue;
+        }
+        if gb {
+            // `~}` 结束 GB 段；换行前没关上的，严格时不算 HZ，不严格时也收
+            if (b == b'\n' || b == b'\r') && strict {
+                return None;
+            }
+            if (b == b'~' && bytes.get(i + 1) == Some(&b'}')) || b == b'\n' || b == b'\r' {
+                if !flush(&mut run, &mut out) {
+                    return None;
+                }
+                gb = false;
+                if b == b'~' {
+                    i += 2;
+                } else {
+                    out.push(b as char);
+                    i += 1;
+                }
+                continue;
+            }
+            if !(0x21..=0x7E).contains(&b) && strict {
+                return None;
+            }
+            run.push(b | 0x80);
+            i += 1;
+            continue;
+        }
+        if b == b'~' {
+            match bytes.get(i + 1) {
+                Some(b'{') => {
+                    gb = true;
+                    runs += 1;
+                    i += 2;
+                    continue;
+                }
+                Some(b'~') => {
+                    out.push('~');
+                    i += 2;
+                    continue;
+                }
+                Some(b'\n') => {
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    if gb && (strict || !flush(&mut run, &mut out)) {
+        return None;
+    }
+    (runs > 0 || !strict).then_some(out)
 }
 
 /// 自己认出来的编码能不能用：替换符不超过 1%，没有 NUL。
@@ -341,8 +465,8 @@ mod tests {
             Err(Error::BadEncodingName("klingon".into()))
         );
         assert_eq!(
-            decode(b"x", Some("hz-gb-2312")),
-            Err(Error::BadEncodingName("hz-gb-2312".into()))
+            decode(b"x", Some("iso-2022-kr")),
+            Err(Error::BadEncodingName("iso-2022-kr".into()))
         );
         // 指定的编码和 BOM 一致时去掉 BOM。
         let d = decode(b"\xEF\xBB\xBFabc", Some("utf-8")).unwrap();
@@ -430,6 +554,31 @@ mod tests {
         assert_eq!(
             (d.encoding.name.as_str(), d.text.as_str()),
             ("ISO-2022-JP", s)
+        );
+    }
+
+    #[test]
+    fn hz_is_recognised() {
+        // 「中文」的 GB2312 是 D6D0 CEC4，HZ 里去掉高位：~{VPND~}
+        let d = decode(b"HZ: ~{VPND~} and ~~ tilde.\n", None).unwrap();
+        assert_eq!(
+            (d.encoding.name.as_str(), d.encoding.by),
+            ("HZ-GB-2312", DetectedBy::Pattern)
+        );
+        assert_eq!(d.text, "HZ: 中文 and ~ tilde.\n");
+        // 续行
+        assert_eq!(decode(b"~{VP~}~\n~{ND~}", None).unwrap().text, "中文");
+        // 不成样子的 `~{` 不当 HZ
+        for plain in [&b"a~{b}"[..], b"x ~{ \xff", b"~{V~}"] {
+            if let Ok(d) = decode(plain, None) {
+                assert_ne!(d.encoding.name, "HZ-GB-2312", "{plain:?}");
+            }
+        }
+        // 指定 HZ
+        let d = decode(b"~{VPND~}", Some("HZ-GB-2312")).unwrap();
+        assert_eq!(
+            (d.text.as_str(), d.encoding.by),
+            ("中文", DetectedBy::Given)
         );
     }
 

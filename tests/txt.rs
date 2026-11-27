@@ -84,8 +84,8 @@ fn paragraph_counts() {
     assert_eq!(count("utf8.txt"), 4);
     assert_eq!(count("big5.txt"), 3);
     assert_eq!(count("empty.txt"), 0);
-    // 没有空行的小说：60 行约 3000 字，按整行装成两块。
-    assert_eq!(count("novel.txt"), 2);
+    // 没有空行、行首缩进的小说：一行一段。
+    assert_eq!(count("novel.txt"), 60);
     // 一行约 6000 字：按句末切成 3–4 块。
     assert!((3..=4).contains(&count("long-line.txt")));
 }
@@ -110,14 +110,13 @@ fn newline_style_is_recorded() {
 #[test]
 fn locate_narrows_to_the_line_of_a_hit() {
     let all = samples::generate();
-    let doc = read(all.iter().find(|s| s.name == "novel.txt").unwrap()).unwrap();
-    let u = &doc.units[0];
-    let at = u.text.find("第7段").unwrap();
-    assert_eq!(
-        u.locate(at..at + "第7段".len()),
-        Loc::Lines { first: 7, last: 7 }
-    );
-    assert_eq!(u.locate(at..at + "第7段".len()).label(), "第 7 行");
+    let doc = read(all.iter().find(|s| s.name == "crlf.txt").unwrap()).unwrap();
+    // 「The boats left early this morning.\nThe wind was cold…」是第 3–4 行
+    let u = &doc.units[1];
+    assert_eq!(u.loc, Loc::Lines { first: 3, last: 4 });
+    let at = u.text.find("wind").unwrap();
+    assert_eq!(u.locate(at..at + 4), Loc::Lines { first: 4, last: 4 });
+    assert_eq!(u.locate(at..at + 4).label(), "第 4 行");
 }
 
 #[test]

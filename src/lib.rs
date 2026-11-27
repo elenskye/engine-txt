@@ -12,7 +12,6 @@
 //! # Ok::<(), engine_txt::Error>(())
 //! ```
 
-mod cancel;
 mod detect;
 mod encoding;
 mod error;
@@ -25,9 +24,11 @@ pub mod samples;
 
 use std::path::Path;
 
-pub use cancel::{Cancel, Cancelled, Source};
 pub use detect::detect;
 pub use encoding::{Decoded, decode};
+/// 取消和文字来源用 engine-core 的（`decisions/0002`）。
+pub use engine_core::find::Source;
+pub use engine_core::{Cancel, Cancelled};
 pub use error::{Error, OtherFormat};
 pub use loc::{Loc, timestamp};
 pub use types::{

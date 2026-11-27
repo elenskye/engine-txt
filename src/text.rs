@@ -1,4 +1,4 @@
-//! 纯文本：空行分段，位置是行号（`docs/design.md` §3.1）。
+//! 纯文本：空行分段，位置是行号（`docs/design.md` §3.1）。没有空行、靠段首缩进分段的（中文小说常见）在缩进处分段。
 //!
 //! 一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的
 //! （网文常见）按句末切，找不到句末才硬切。切出来的每块都是原文的一段连续文字，行号照原文。
@@ -76,7 +76,38 @@ fn unit(text: &str, first: u32) -> Unit {
     Unit::new(Loc::Lines { first, last }, UnitKind::Paragraph, text)
 }
 
+/// 中文排版的段首缩进：行首是全角空格，或两个以上半角空格（或 Tab）后面接非 ASCII 的字。
+/// 代码、英文的缩进（后面接 ASCII）不算。
+fn indented(line: &str) -> bool {
+    if line.starts_with('\u{3000}') {
+        return true;
+    }
+    let rest = line.trim_start_matches([' ', '\t']);
+    let spaces = line.len() - rest.len();
+    (spaces >= 2 || line.starts_with('\t')) && rest.chars().next().is_some_and(|c| !c.is_ascii())
+}
+
+/// 一个空行分出来的块：里面有两行以上段首缩进的（没有空行、一行一段的小说），在每个缩进的行前分段；
+/// 没缩进的行接在上一段后面（折行）。
 fn push_paragraph(units: &mut Vec<Unit>, par: &str, first: u32) {
+    let lines: Vec<&str> = par.split('\n').collect();
+    if lines.len() < 2 || lines.iter().filter(|l| indented(l)).count() < 2 {
+        push_block(units, par, first);
+        return;
+    }
+    let (mut pos, mut start, mut start_line) = (0, 0, first);
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 && indented(line) {
+            push_block(units, &par[start..pos - 1], start_line);
+            start = pos;
+            start_line = first + i as u32;
+        }
+        pos += line.len() + 1;
+    }
+    push_block(units, &par[start..], start_line);
+}
+
+fn push_block(units: &mut Vec<Unit>, par: &str, first: u32) {
     if par.chars().count() <= LONG {
         units.push(unit(par, first));
         return;
@@ -180,6 +211,37 @@ mod tests {
         assert_eq!(line_count(text), 7);
         assert_eq!(line_count("a"), 1);
         assert_eq!(line_count(""), 0);
+    }
+
+    #[test]
+    fn indented_lines_start_paragraphs() {
+        let text = "\u{3000}\u{3000}第一段，\n折到下一行。\n\u{3000}\u{3000}第二段。\n    第三段（半角缩进）。\n";
+        let units = paragraphs(text, &Cancel::new()).unwrap();
+        let got: Vec<_> = units.iter().map(|u| (lines(u), u.text.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ((1, 2), "\u{3000}\u{3000}第一段，\n折到下一行。"),
+                ((3, 3), "\u{3000}\u{3000}第二段。"),
+                ((4, 4), "    第三段（半角缩进）。"),
+            ]
+        );
+        // 只有一行缩进的不拆；代码的缩进不算。
+        assert_eq!(
+            paragraphs("\u{3000}\u{3000}一段\n接着", &Cancel::new())
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            paragraphs(
+                "fn main() {\n    let a = 1;\n    let b = 2;\n}",
+                &Cancel::new()
+            )
+            .unwrap()
+            .len(),
+            1
+        );
     }
 
     #[test]

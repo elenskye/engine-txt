@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::cancel::Cancelled;
+use engine_core::Cancelled;
 
 /// 本引擎的错误。
 #[derive(Debug, Clone, PartialEq, Eq)]

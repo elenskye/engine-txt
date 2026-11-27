@@ -1,5 +1,7 @@
 # 0002 engine-core 发 tag 前，Cancel 和 Source 先放占位
 
+> 2026-11-27 已换：engine-core 发了 `v0.2.0`，`src/cancel.rs` 删掉，根上 `pub use engine_core::{Cancel, Cancelled}` 和 `engine_core::find::Source`。
+
 2026-11-27 站主定（提问）。
 
 - `Unit.source` 要用 engine-core 的 `Source`，`Options.cancel` 要用它的 `Cancel`；engine-core v0.2.0 还没发 tag。

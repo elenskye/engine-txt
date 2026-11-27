@@ -34,7 +34,7 @@ ENGINE_TXT_LOCAL=$PWD/local cargo test --features samples --test legacy -- --noc
 | Shift_JIS / CP932（3） | 全对 | 全不同 | 全拒收 |
 | 没有 BOM 的 UTF-16 LE / BE（4，其中 2 份是纯中文） | 全对 | 全不同 | 全拒收 |
 | 带 BOM 的 UTF-16、UTF-8；不带 BOM 的 UTF-8（3） | 全对 | 全一致 | 全一致 |
-| HZ（1） | 认不出，按 UTF-8 原样交回（`~{…~}`） | 一样原样交回 | 一样 |
+| HZ（1） | 对（和 Python 的 `hz` 解码逐字一样） | 原样交回 `~{…~}` | 一样原样交回 |
 
 「全对」= 和按目录名的编码强制解出来的逐字一样（`tests/real_files.rs`）。
 
@@ -42,4 +42,4 @@ ENGINE_TXT_LOCAL=$PWD/local cargo test --features samples --test legacy -- --noc
 
 - 和 Pith：UTF-8、带 BOM 的、GBK 系的结果一致，接入 Pith 不会让这些文件的文字变；Big5、日文、没有 BOM 的 UTF-16 从乱码变对。Pith 认 HTTP 头的 `charset`，那是网页的事，归 engine-web。
 - 和 Pomelo：它收的（UTF-8、带 BOM 的 UTF-16）结果一致；它拒收的 GBK、Big5 等现在能读，接入时要站主点头（知识库会多收这些文件）。
-- 都不支持 HZ。要支持时在 `src/encoding.rs` 加一步（`~{`、`~}` 切换，`~~` 是 `~`），v0.2 不做。
+- HZ：两个 App 都原样交回 `~{…~}`，本引擎能解（v0.2 Phase 3 前补的）。
