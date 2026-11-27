@@ -154,7 +154,7 @@ fn timing_line(line: &str) -> Option<(u64, u64)> {
 }
 
 /// `HH:MM:SS,mmm`、`HH:MM:SS.mmm`、`MM:SS.mmm` → 毫秒。毫秒位不足三位的按小数补（`1,5` 是 1.5 秒）。
-fn time(s: &str) -> Option<u64> {
+pub(crate) fn time(s: &str) -> Option<u64> {
     let (clock, frac) = match s.rsplit_once([',', '.']) {
         Some((c, f)) if !f.is_empty() && f.len() <= 3 && f.chars().all(|c| c.is_ascii_digit()) => {
             (c, f)

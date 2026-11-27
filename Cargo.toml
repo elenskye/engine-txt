@@ -44,3 +44,7 @@ required-features = ["samples"]
 [[test]]
 name = "subtitles"
 required-features = ["samples"]
+
+[[test]]
+name = "read"
+required-features = ["samples"]

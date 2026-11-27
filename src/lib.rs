@@ -17,6 +17,8 @@ mod encoding;
 mod error;
 mod loc;
 mod markdown;
+mod read;
+mod rtf;
 mod subtitles;
 mod text;
 mod types;
@@ -33,6 +35,7 @@ pub use engine_core::find::Source;
 pub use engine_core::{Cancel, Cancelled};
 pub use error::{Error, OtherFormat};
 pub use loc::{Loc, timestamp};
+pub use read::{Excerpt, READ_CHARS, READ_CHARS_MAX, Span};
 pub use types::{
     Anchor, DEFAULT_MAX_BYTES, DetectedBy, Document, Encoding, Field, Format, FrontMatter, Meta,
     Newline, NoteRef, Options, OutlineItem, PageBreak, PageSource, Unit, UnitKind,
@@ -69,8 +72,8 @@ pub fn from_bytes(bytes: &[u8], name: Option<&str>, opts: &Options) -> Result<Do
         Format::Text => text::read(bytes, opts),
         Format::Markdown => markdown::read(bytes, opts),
         Format::Subtitles => subtitles::read(bytes, opts),
+        Format::Rtf => rtf::read(bytes, opts),
         Format::Epub => Err(Error::Unsupported("EPUB 要到 v0.3 才能读")),
-        _ => Err(Error::Unsupported("RTF 这一版还读不了")),
     }
 }
 

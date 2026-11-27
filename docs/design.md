@@ -22,7 +22,7 @@
 | --- | --- | --- | --- | --- |
 | `txt_info` | v0.2 | `file`，可选 `encoding`（强制按某编码读） | 格式、编码和把握（`utf-8` / `gbk 猜的`）、大小、行数、段数、字数；Markdown 的 front matter；EPUB（v0.3）的书名、作者、语言、出版者、页码从哪来 | `not_text`、`unknown_encoding`、`other_engine`、`drm`、`damaged` |
 | `txt_outline` | v0.2（Markdown）、v0.3（EPUB） | `file`、可选 `depth` | 目录树：每项标题、层级、位置（Markdown 起止行；EPUB 书脊项和段号、起始页码）；txt 和字幕没有目录，交一句说明 | 同上 |
-| `txt_read` | v0.2 | `file`；范围四选一：`lines`（`"10-200"`）、`section`（标题路径或目录序号）、`cues`（`"1-50"`）、`time`（`"00:10:00-00:20:00"`）；`max_chars`（默认 20000，上限 100000）；`encoding` | Markdown 文字，带位置标记（「第 12–30 行」「## 第一章 › 一」「〔第 110 页〕」「#12 00:12:03,400 → 00:12:06,100」）；太长就截在段边上，`next` 给接着读的参数 | 同上 + `bad_range` |
+| `txt_read` | v0.2 | `file`；范围四选一：`lines`（`"10-200"`，可加 `column` 从第一行的第几个字起）、`section`（标题路径或目录序号）、`cues`（`"1-50"`）、`time`（`"00:10:00-00:20:00"`）；`max_chars`（默认 20000，上限 100000）；`encoding` | Markdown 文字，带位置标记（「第 12–30 行」「## 第一章 › 一」「〔第 110 页〕」「#12 00:12:03,400 → 00:12:06,100」）；太长就截在段边上，`next` 给接着读的参数 | 同上 + `bad_range` |
 | `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
 
 - **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
@@ -77,6 +77,20 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - **front matter** 不进单元，放 `meta.front_matter`（`raw`、顶层的 `fields`、起止行）。
 - **`Cancel`、`Cancelled`、`Source`** 是 engine-core 的（钉 tag `v0.2.0`），从本引擎根上再导出（`decisions/0002`）。
 - **读和 find 共用单元**：`txt_read` 按范围挑单元拼出文字；`txt_find` 把单元一个个交给 engine-core 的 `Finder`，命中后用 `Unit::locate` 收窄位置。
+- **读一段**（v0.2 Phase 4，`src/read.rs`）：
+
+  ```rust
+  let span = Span::lines("10-200")?;            // 或 Span::section("第一章 › 一、背景" / "2.1")、Span::cues("1-50")?、Span::time("00:10:00-00:20:00")?
+  let span = Span::lines("1-1")?.from_column(2001); // 从一行的第 2001 个字起（Span::Column）
+  doc.select(&span)?;                           // -> Range<usize>：范围里的单元下标（txt_find 的范围也用它）
+  let e = doc.read(Some(&span), READ_CHARS)?;   // -> Excerpt { text, units, chars, next }
+  ```
+
+  - `text`：每个单元前一行位置标记（「〔第 12–14 行〕」「〔第 1 行，第 2001 字起〕」「#12 00:12:03,400 → 00:12:06,100」），单元之间空一行；Markdown 从一节中间读起时，开头先写「〔第一章 › 一、背景〕」。按行读时两头的单元只取范围里的行。
+  - 超过 `max_chars`（默认 `READ_CHARS` = 20000，上限 `READ_CHARS_MAX` = 100000）就截在单元边上；一个单元就超了的截在行边上；长行切开的块之间停下时 `next` 是 `Column`，接着读不重复、不漏（`tests/read.rs` 对每份样本顺着 `next` 读到底核对）。
+  - `next` 序列化成 `txt_read` 的参数，直接交回给模型：`{"lines": "201-500"}`、`{"lines": "1-1", "column": 2001}`、`{"cues": "51-80"}`。
+  - 范围不对报 `BadRange`，说明写清一共多少（「第 9 行，一共 6 行」「第 4 条，一共 3 条」「没有标题「三」」「字幕没有行号，用 cues 或 time」）。
+  - 标题路径可以只写后几级（「一、背景」），先找完全一样的，再找结尾一样的；目录序号「2.1」是第 2 个一级标题下的第 1 个子标题。
 - **长文件**：单元一次全读进来；读取、切单元时逐单元查 `Cancel`。文件上限默认 200 MB，超了报 `too_large`。
 - **错误**：`Error::{NotText, UnknownEncoding, BadEncodingName, OtherEngine(OtherFormat), Drm, Damaged, BadRange, TooLarge, Unsupported, Cancelled, Io}`，`Display` 一句中文、不带路径；`kind()`、`hint()`、`retry()` 就是工具清单出错表里的三列，工具包那一 Phase 直接映射成 engine-core 的 `ToolError`。`OtherFormat::{Html, Pdf, Word, Sheet, Slides, Image}` 带 `engine()`、`tool()`（`web_extract`、`pdf_read`……）。
 - 公开的枚举都标 `#[non_exhaustive]`，以后加格式、加种类不算破坏接口。
@@ -137,10 +151,12 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - 单元：一条一个，`Loc::Cue { index, start_ms, end_ms }`，`index` 是文件里的第几条（从 1 起，不用 srt 自己写的序号）；去掉标记后没字的那条不出单元，序号照算。
 - 一条时间行都没有的 srt 报 `damaged`。
 
-### 3.5 RTF（Mac 专属）
+### 3.5 RTF（Mac 专属，v0.2 Phase 4 定稿，`src/rtf.rs`）
 
-- macOS：`/usr/bin/textutil -convert txt -stdout -- <文件>`（Pomelo 读 .doc 已经这样用），得到纯文字后照 txt 分段，`Loc::Lines`（行号指转出来的文字，读的说明里写清）。一次性子进程，不常驻。
-- 非 macOS：`unsupported`。
+- macOS：字节从标准输入交给 `/usr/bin/textutil -stdin -format rtf -convert txt -encoding UTF-8 -stdout`，不写临时文件；一次性子进程，等的时候查取消，取消就杀掉。为什么不用 AppKit 见 `decisions/0004`（实测只差几十毫秒）。
+- 转出来的文字照 txt 分段（含段首缩进），`Loc::Lines` 的行号指转出来的文字；`meta.encoding` 是 `None`。
+- textutil 读坏文件时退出码也是 0，只在 stderr 写一句：没有输出、stderr 有话就报 `damaged`。
+- 非 macOS：`unsupported`（「RTF 只在 macOS 上能读」）。
 - 只交文字，不留粗体、颜色。
 
 ### 3.6 本机 HTML 文件：两种做法比较
@@ -190,6 +206,5 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 - **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
-- RTF 用 `textutil` 还是 AppKit 的 `NSAttributedString`（进程内，不起子进程，但要带 objc2-app-kit）：v0.2 Phase 4 实测两种速度再定；纯 Rust 的 RTF 解析库能做到跨平台，但中文 RTF（`\'xx` 加代码页）的覆盖要先验。
 - 字体混淆、DRM 的判定细节：v0.3 Phase 用真书核对。
 - 超长段落切段的阈值（2000 字）和段首缩进的认法：v0.2 Phase 6 用真实网文核对。

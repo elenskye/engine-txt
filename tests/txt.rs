@@ -41,7 +41,21 @@ fn every_sample_reads_as_expected() {
                 assert_eq!(doc.format, want, "{}", s.name);
                 assert!(!doc.units.is_empty(), "{}", s.name);
             }
-            // RTF 只在 macOS 上读（Phase 4），EPUB 到 v0.3。
+            // RTF 只在 macOS 上读：转出来的文字照 txt 分段
+            Format::Rtf if cfg!(target_os = "macos") => {
+                let doc = got.unwrap_or_else(|e| panic!("{}：{e}", s.name));
+                assert_eq!(doc.format, Format::Rtf);
+                assert_eq!(doc.meta.encoding, None);
+                let text: Vec<&str> = doc.units.iter().map(|u| u.text.as_str()).collect();
+                assert_eq!(
+                    format!("{}\n", text.join("\n")),
+                    *s.expect.text.as_ref().unwrap(),
+                    "{}",
+                    s.name
+                );
+                assert_eq!(doc.units[0].loc, Loc::Lines { first: 1, last: 3 });
+            }
+            // 别处的 RTF、EPUB（v0.3）
             _ => assert_eq!(got.expect_err(s.name).kind(), "unsupported", "{}", s.name),
         }
     }
@@ -192,4 +206,38 @@ fn json_shape_for_apps() {
         serde_json::json!({ "kind": "lines", "first": 1, "last": 1 })
     );
     assert_eq!(v["units"][0]["text"], "第一章　春天的河");
+}
+
+#[test]
+fn other_engines_get_the_right_hint() {
+    let all = samples::generate();
+    let hint = |name: &str| {
+        let s = all.iter().find(|s| s.name == name).unwrap();
+        read(s).unwrap_err().hint()
+    };
+    assert_eq!(hint("page.html"), "用 web_extract 读。");
+    assert_eq!(hint("sniff-html"), "用 web_extract 读。");
+    assert_eq!(hint("table.csv"), "用 excel_read 读。");
+    assert_eq!(hint("paper.pdf"), "用 pdf_read 读。");
+    assert_eq!(hint("sniff-pdf"), "用 pdf_read 读。");
+    assert_eq!(hint("report.docx"), "用 word_read 读。");
+    assert_eq!(hint("photo.png"), "交给处理图片的工具。");
+}
+
+#[test]
+fn rtf_elsewhere_or_broken() {
+    let opts = Options::default();
+    let err = engine_txt::from_bytes(b"{\\rtf1 not closed", Some("x.rtf"), &opts);
+    if cfg!(target_os = "macos") {
+        // textutil 对没关上的 RTF 也尽量读；真读不出来才报 damaged
+        assert!(err.is_ok() || err.unwrap_err().kind() == "damaged");
+        assert_eq!(
+            engine_txt::from_bytes(b"plain words", Some("x.rtf"), &opts)
+                .unwrap_err()
+                .kind(),
+            "damaged"
+        );
+    } else {
+        assert_eq!(err.unwrap_err().to_string(), "RTF 只在 macOS 上能读。");
+    }
 }
