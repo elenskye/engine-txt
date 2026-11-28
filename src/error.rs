@@ -81,6 +81,18 @@ impl Error {
     }
 }
 
+/// engine-core 解编码的错误 → 本引擎的种类（`not_text`、`unknown_encoding`、`bad_args`）。
+impl From<engine_core::encoding::DecodeError> for Error {
+    fn from(e: engine_core::encoding::DecodeError) -> Error {
+        use engine_core::encoding::DecodeError;
+        match e {
+            DecodeError::NotText => Error::NotText,
+            DecodeError::BadEncodingName(name) => Error::BadEncodingName(name),
+            _ => Error::UnknownEncoding,
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -121,7 +121,9 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 ## 3. 各格式的细节
 
-### 3.1 txt：编码识别（v0.2 Phase 2 定稿，`src/encoding.rs`）
+### 3.1 txt：编码识别（v0.2 Phase 2 定稿；v0.3 起在 engine-core，feature `encoding`）
+
+v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8），txt、Markdown、字幕和 engine-excel 的 CSV 共用；本仓库 `src/encoding.rs` 只把它的错误换成本引擎的，`Encoding`、`DetectedBy`、`Newline` 是它的类型再导出（JSON 不变）。规矩照旧：
 
 按这个顺序，第一个成立的就用（`DetectedBy` 记着是哪一步）：
 

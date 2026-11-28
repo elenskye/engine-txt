@@ -101,65 +101,8 @@ pub struct Meta {
     pub warnings: Vec<String>,
 }
 
-/// 编码和它是怎么认出来的。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Encoding {
-    /// encoding_rs 的名字：`UTF-8`、`UTF-16LE`、`UTF-16BE`、`GBK`（按 GB18030 解）、`Big5`、`Shift_JIS`……
-    pub name: String,
-    pub by: DetectedBy,
-    /// 开头有没有 BOM（读出来的文字里已经去掉）。
-    pub bom: bool,
-    /// 解不出来、换成替换符（U+FFFD）的字数；自己认的编码超过 1% 会报 `UnknownEncoding`，指定的照样交回。
-    pub replaced: usize,
-}
-
-impl Encoding {
-    /// 是不是猜的（没有 BOM、不是合法 UTF-8、文件里也没声明）。
-    pub fn guessed(&self) -> bool {
-        matches!(self.by, DetectedBy::Pattern | DetectedBy::Guess)
-    }
-
-    /// 给人看的写法：「UTF-8」「GBK（猜的）」「Big5（指定）」。
-    pub fn label(&self) -> String {
-        let how = match self.by {
-            DetectedBy::Given => "（指定）",
-            DetectedBy::Bom => "（有 BOM）",
-            DetectedBy::Valid => "",
-            DetectedBy::Declared => "（文件里声明的）",
-            DetectedBy::Pattern | DetectedBy::Guess => "（猜的）",
-        };
-        format!("{}{how}", self.name)
-    }
-}
-
-/// 编码是怎么认出来的（`docs/design.md` §3.1 的顺序）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum DetectedBy {
-    /// 调用方指定。
-    Given,
-    /// BOM。
-    Bom,
-    /// 整份是合法的 UTF-8（或 7 位的 ISO-2022-JP）。
-    Valid,
-    /// 文件里声明的（XML 开头的 `encoding="…"`）。
-    Declared,
-    /// 按字节规律认的：没有 BOM 的 UTF-16、HZ。
-    Pattern,
-    /// chardetng 猜的。
-    Guess,
-}
-
-/// 原文用的换行。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Newline {
-    Lf,
-    Crlf,
-    Cr,
-    Mixed,
-}
+/// 编码（`Encoding`、`DetectedBy`、`Newline`）v0.3 起是 engine-core 的（feature `encoding`），JSON 和 v0.2 一样。
+pub use engine_core::encoding::{DetectedBy, Encoding, Newline};
 
 /// Markdown 开头的 front matter。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

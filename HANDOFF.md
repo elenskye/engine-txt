@@ -4,6 +4,8 @@
 
 > 准则（2026-11-27）：`CLAUDE.md`「二」末尾「改用到的引擎」（总仓库 `docs/decisions/0009`）。
 
+> **2026-11-28 另做了一件（engine-excel v0.2 Phase 4 的会话，站主同意改本仓库）**：编码识别搬进了 engine-core v0.3.0（feature `encoding`，它的 `decisions/0008`）。本仓库 `src/encoding.rs` 只剩把 `DecodeError` 换成本引擎 `Error` 的一层（规矩和测试都在 engine-core），`Encoding`、`DetectedBy`、`Newline`、`Decoded` 改成再导出（JSON 不变），EPUB 用 engine-core 的 `declared`，去掉了 `chardetng`。**engine-core 的 tag `v0.3.0` 还没推上 GitHub，`Cargo.toml` 暂时指本机 `../engine-core`**（还没推的 tag 用不了 `[patch]`）；推上去以后照 `Cargo.toml` 里的注释换回 git tag（Phase 6 收尾前一定要换）。`./scripts/check.sh`、`real_files`（9 个）、Linux 编译检查都过了。一笔 commit：`v0.3.0: use engine-core encoding`。Phase 3 照旧等站主说「进入下一期」。
+
 ## 现在在哪
 
 v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1（类型与样本）、Phase 2（EPUB 读取）做完、提交了，**停在这里等站主说「进入下一期」开 Phase 3（和 Pith 逐字对照）**。没打 tag（v0.3.0 在 Phase 6 收尾时发）。
