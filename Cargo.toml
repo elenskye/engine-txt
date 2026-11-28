@@ -13,8 +13,8 @@ samples = []
 
 [dependencies]
 encoding_rs = "^0.8.35"
-# engine-core v0.3.0 的 tag 推上 GitHub 之前先指本机（总仓库 docs/decisions/0009；还没推的 tag 用不了 [patch]）。
-# 推上去以后换回：engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.3.0", features = ["encoding"] }
+# engine-core v0.4.0 的 tag 推上 GitHub 之前先指本机（总仓库 docs/decisions/0009；还没推的 tag 用不了 [patch]）。
+# 推上去以后换回：engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.4.0", features = ["encoding"] }
 engine-core = { path = "../engine-core", features = ["encoding"] }
 pulldown-cmark = { version = "^0.13.6", default-features = false }
 serde = { version = "^1.0.229", features = ["derive"] }

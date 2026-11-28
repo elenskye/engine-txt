@@ -2,7 +2,7 @@
 
 更新：2026-11-28 · v0.3.0 Phase 1、2 完成 · 本机 Claude Code（站主让 1、2 两期一起做，不经 Codex）
 
-> 准则更新（2026-11-28）：`CLAUDE.md`「五」的「花钱的调用」换成「花钱的规矩」：一次超过 $0.5 或算不出、这个服务 24 小时合计（所有 App 一起）超过 $5 才问站主，否则直接调；一个引擎里几种付费服务分开算；引擎算、引擎记共用账本，App 从引擎取（总仓库 `docs/decisions/0011`）。「三」加了「引擎带的大文件」：App 用 `cp -c` 放一份 APFS 克隆（`0012`）。本引擎现在两样都没有。11-27 的「改用到的引擎」（「二」末尾，`0009`）照旧。
+> 准则更新（2026-11-28）：「五」加了「花钱的规矩」（一次超过 $0.5 或算不出、这个服务 24 小时合计超过 $5 才问站主，按服务分开，引擎算、引擎记共用账本，总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`：开工、每轮 commit 之后、发版打 tag 之后三档，中间产物放 `local/runs/v<版本>/`、`local/tmp/`，`0013`）；「三」加了「引擎带的大文件」（App 用 `cp -c` 放一份 APFS 克隆，`0012`）。共用的代码是 engine-core v0.4.0 的 `spend` 和 `engine-clean`。本引擎：钉 engine-core v0.4.0（tag 没推，仍指本机 `../engine-core`，`Cargo.toml` 注释已改），加了 `scripts/clean.sh` 和开工钩子，`./scripts/check.sh` 通过（2026-11-28，在总仓库的会话里做的）。本引擎没有付费调用、没有大文件。11-27 的「改用到的引擎」（「二」末尾，`0009`）照旧。
 
 > **2026-11-28 另做了一件（engine-excel v0.2 Phase 4 的会话，站主同意改本仓库）**：编码识别搬进了 engine-core v0.3.0（feature `encoding`，它的 `decisions/0008`）。本仓库 `src/encoding.rs` 只剩把 `DecodeError` 换成本引擎 `Error` 的一层（规矩和测试都在 engine-core），`Encoding`、`DetectedBy`、`Newline`、`Decoded` 改成再导出（JSON 不变），EPUB 用 engine-core 的 `declared`，去掉了 `chardetng`。**engine-core 的 tag `v0.3.0` 还没推上 GitHub，`Cargo.toml` 暂时指本机 `../engine-core`**（还没推的 tag 用不了 `[patch]`）；推上去以后照 `Cargo.toml` 里的注释换回 git tag（Phase 6 收尾前一定要换）。`./scripts/check.sh`、`real_files`（9 个）、Linux 编译检查都过了。一笔 commit：`v0.3.0: use engine-core encoding`。Phase 3 照旧等站主说「进入下一期」。
 
