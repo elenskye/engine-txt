@@ -13,7 +13,9 @@
 
 use std::path::{Path, PathBuf};
 
-use engine_txt::{DetectedBy, Document, Format, Loc, Newline, Options, Query, Span};
+mod common;
+
+use engine_txt::{DetectedBy, Document, Format, Loc, Newline, Options, OutlineItem, Query, Span};
 
 fn root() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("ENGINE_TXT_LOCAL")?);
@@ -426,10 +428,6 @@ fn every_local_file_reads_to_the_end_with_next() {
         let Ok(d) = engine_txt::open(f, &Options::default()) else {
             continue;
         };
-        // EPUB 接着读的 next 在 v0.3.0 Phase 4 定
-        if d.format == Format::Epub {
-            continue;
-        }
         let want: usize = d
             .units
             .iter()
@@ -615,5 +613,60 @@ fn random_epub_snippets_are_found_where_they_came_from() {
         }
         eprintln!("{name}：{ok}/{tried} 整句找到原处；没找到的：{fails:?}");
         assert!(ok * 100 >= tried * 98, "{name}：整句找到原处的不到 98%");
+    }
+}
+
+/// v0.3.0 Phase 4：每本书顺着 next 读到底、每一节、（有页码的）每一页单读，都不重不漏。
+#[test]
+fn real_epubs_read_by_section_and_page_without_gaps() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    fn numbered(items: &[OutlineItem], prefix: &str, out: &mut Vec<String>) {
+        for (k, it) in items.iter().enumerate() {
+            let n = if prefix.is_empty() {
+                (k + 1).to_string()
+            } else {
+                format!("{prefix}.{}", k + 1)
+            };
+            out.push(n.clone());
+            numbered(&it.children, &n, out);
+        }
+    }
+    eprintln!("| 书 | 整本读了几次 | 节 | 页 |\n| --- | --- | --- | --- |");
+    for f in epubs(&root) {
+        let d = engine_txt::open(&f, &Options::default()).unwrap();
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        let text = |r: std::ops::Range<usize>| -> String {
+            d.units[r].iter().map(|u| common::plain(&u.text)).collect()
+        };
+        let (all, rounds) = common::read_all(&d, None, 20_000);
+        assert_eq!(all, text(0..d.units.len()), "{name}");
+        // 每一节（目录序号）：读到的是这一节的单元，一个字不多不少
+        let mut numbers = vec![];
+        numbered(&d.outline, "", &mut numbers);
+        for n in &numbers {
+            let span = Span::section(n);
+            let r = d
+                .select(&span)
+                .unwrap_or_else(|e| panic!("{name} {n}：{e}"));
+            assert!(!r.is_empty(), "{name} {n}");
+            let (got, _) = common::read_all(&d, Some(span), 20_000);
+            assert_eq!(got, text(r), "{name} {n}");
+        }
+        // 每一页单读，合起来是第一页到最后一页
+        let marks = common::marks(&d);
+        if let (Some(first), Some(last)) = (marks.first(), marks.last()) {
+            let each: String = marks
+                .iter()
+                .map(|m| common::read_all(&d, Some(Span::pages(&m.2).unwrap()), 20_000).0)
+                .collect();
+            assert_eq!(each, common::page_text(&d, &first.2, &last.2), "{name}");
+        }
+        eprintln!(
+            "| {name} | {rounds} | {} | {} |",
+            numbers.len(),
+            marks.len()
+        );
     }
 }

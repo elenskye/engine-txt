@@ -137,6 +137,18 @@ pub enum PageSource {
     Anchors,
 }
 
+impl PageSource {
+    /// 给人看的名字。
+    pub fn label(self) -> &'static str {
+        match self {
+            PageSource::Nav => "EPUB 3 的 page-list",
+            PageSource::PageMap => "page-map.xml",
+            PageSource::Ncx => "ncx 的 pageList",
+            PageSource::Anchors => "正文里的分页锚点",
+        }
+    }
+}
+
 /// 目录的一项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OutlineItem {

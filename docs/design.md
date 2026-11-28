@@ -26,7 +26,7 @@
 | `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
 
 - **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
-- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、章数、页码来源和页数，Markdown 的 `tags`。
+- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）和接着读的 `from`；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、目录项数、页码来源和页数（Phase 4 做了），Markdown 的 `tags`（Phase 5）。
 - **出错**（除 engine-core 的通用种类外）：
 
   | 种类 | 一句中文 | 给模型的下一步 | 重试 |
@@ -111,12 +111,15 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
   //   tags：Markdown 正文里的 #标签（照 Pomelo tags.rs）；warnings：EPUB 读的时候跳过、没对上的，一条一句中文
   pub enum Span { /* 原有的 */ Pages { first: String, last: Option<String> } }
   //   Span::pages("110-115" / "iv-x" / "110" / "110-")；last 是 None 读到最后；序列化成 {"pages": "110-115"}
+  pub enum Span { /* Phase 4 加的 */ Resume { spine: u32, block: u32, column: u32, within: Option<Box<Span>> } }
+  //   EPUB 接着读：Span::resume("4:5", Some(范围))?.from_column(814)；序列化成 {"pages": "102", "from": "4:5", "column": 814}（decisions/0008）
   pub enum UnitKind { /* 原有的 */ Callout { callout: CalloutKind } }   // JSON：{"kind":"callout","callout":"note"}
   pub enum CalloutKind { Note, Tip, Important, Warning, Caution }      // CalloutKind::parse("NOTE")、label() →「注意」
   ```
 
   - `NoteRef.target` 照旧是字符串：`文件#id`（压缩包里的完整路径），没有链接时是空的。
-  - `Span::Pages` 在非 EPUB 上报 `bad_range`（「只有 EPUB 有纸书页码」），书里没有页码表也报 `bad_range`；按页挑单元在 Phase 4 做。
+  - `Span::Pages` 在非 EPUB 上报 `bad_range`（「只有 EPUB 有纸书页码」），书里没有页码表也报 `bad_range`；按页挑单元 Phase 4 做了（§3.3 第 8 条）。
+  - `PageSource::label()`（Phase 4 加）：「EPUB 3 的 page-list」「ncx 的 pageList」……，`txt_info` 用。
   - `rust-version` 从 1.85 升到 1.88：`zip` 9.x 要 1.88，从 Pith 搬来的代码用了 let 链和 `as_chunks`。
 
 ## 3. 各格式的细节
@@ -167,7 +170,12 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 7. 版权保护：`META-INF/encryption.xml` 里加密了正文、目录、OPF → `drm`；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读；加密了别的（图片）照读，进 `warnings`。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。解压：一个文件最多 `ENTRY_MAX`（64 MB），总量不超过 `Options::max_bytes`，超了 `too_large`；每份正文前查取消。
    - Apple Books 把导入的书存成文件夹（名字照旧以 `.epub` 结尾）：`open` 一个有 `META-INF/container.xml` 的文件夹按 EPUB 读，不跟随符号链接；`meta.bytes` 是读了多少字节。
    - `pre` 里的换行和缩进照留（Pith 合并成一个空格）；正文不是 UTF-8 时照 XML 声明或 `<meta charset>` 解。和 Pith 故意不一样的地方都在 `decisions/0007`、`docs/compare-epub.md`。
-8. 读和找（Phase 4）：`section` 按目录读（目录序号或标题路径），一节到下一个同级或上级目录项为止；`pages`（纸书页码，如 `"110-115"`、`"iv-x"`）按页码表的顺序挑，两头的单元在段内分页点截开；没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。`txt_read` 的位置标记写「〔第二章，第 14 段，第 110 页〕」；接着读的 `next` 用书脊项 + 块，写法在 Phase 4 定。
+8. 读和找（Phase 4 定稿，`src/read_epub.rs`，`decisions/0008`）：
+   - `section` 按目录读：目录序号或标题路径，最后一级可以只写开头；一节到下一个同级或上级目录项为止，含小节。
+   - `pages`（纸书页码，如 `"110-115"`、`"iv-x"`）按分页点的顺序挑，两头的单元在段内分页点截开；最后一页后面没有分页点时读到那一份正文的末尾；没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。
+   - `txt_read` 的样子：章变了先写「〔第一部 › 一〕」，标题写成 `#`，每段前「〔第 14 段，第 110 页〕」（从段中间起加「第 N 字起」），段中间换页处插「〔第 111 页〕」。
+   - 接着读：`next` 是原来的范围加 `from`（书脊项:块），从块中间停下时加 `column`（`Span::Resume`）。一块就超过 `max_chars` 的截在句子边上。
+   - `txt_find` 认 `section`、`pages`、`from`，命中页精确到命中处。`txt_info` 给书名、作者、出版者、目录项数、页码来源和第几页到第几页；`txt_outline` 给目录和起始页码。
 
 核对（Phase 3）：Pith 现有的三份夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）、两本真书（Pith 本机 `local/wealth-of-nations/` 的企鹅英文版和杨敬年中译本）、站主给的书，块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源**逐字一致**。做法：`local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。不一致的写进 `docs/compare-epub.md`；是 Pith 的错的，引擎不跟着错，接 Pith 那一版交站主定。**结果**（2026-11-28，`tests/compare.rs`）：三份夹具和九本书逐块一致，只有标识取法故意不一样，见 `docs/compare-epub.md`。
 
@@ -258,5 +266,4 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 - **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
 - 字体混淆、DRM 的判定细节：v0.3 Phase 2 用样本、Phase 6 用站主的书核对。
-- EPUB 接着读的 `next` 怎么写（书脊项 + 块）：v0.3 Phase 4 定。
 - 搬过来时发现 Pith 读错的地方：引擎不跟着错，记进 `docs/compare-epub.md`，接 Pith 那一版问站主。

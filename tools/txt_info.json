@@ -1,7 +1,7 @@
 {
   "name": "txt_info",
   "title": "看文字文件的概况",
-  "description": "看一份文字文件是什么：格式（纯文本、Markdown、字幕 srt / vtt、RTF；.log、.json、代码这类纯文字也算纯文本）、编码（GBK、Big5、UTF-16 等自己认）、大小、行数、段数、字数；Markdown 的 front matter、书名作者和标题数；字幕的条数和起止时间。读之前先用它看范围。网页（HTML）、PDF、Word、Excel、PPT、图片不归这里，会报 other_engine 并说该用哪个工具。乱码时用 encoding 指定编码。",
+  "description": "看一份文字文件是什么：格式（纯文本、Markdown、字幕 srt / vtt、RTF；.log、.json、代码这类纯文字也算纯文本）、编码（GBK、Big5、UTF-16 等自己认）、大小、行数、段数、字数；Markdown 的 front matter、书名作者和标题数；EPUB 的书名、作者、出版者、目录项数、纸书页码（第几页到第几页、从哪来）；字幕的条数和起止时间。读之前先用它看范围。网页（HTML）、PDF、Word、Excel、PPT、图片不归这里，会报 other_engine 并说该用哪个工具。乱码时用 encoding 指定编码。",
   "params": {
     "type": "object",
     "properties": {
@@ -18,7 +18,7 @@
       "file"
     ]
   },
-  "result": "格式、编码和认法（如「GBK（猜的）」）、换行、大小、行数、段数、字数，以及有的元数据（书名、作者、日期、语言、front matter、标题数、字幕条数和时长）。",
+  "result": "格式、编码和认法（如「GBK（猜的）」）、换行、大小、行数、段数、字数，以及有的元数据（书名、作者、出版者、日期、语言、front matter、标题数、EPUB 的目录项数和纸书页码、字幕条数和时长）。",
   "result_schema": {
     "type": "object",
     "properties": {
@@ -160,6 +160,18 @@
       },
       "expect": {
         "error": "file"
+      }
+    },
+    {
+      "args": {
+        "file": "samples/out/wealth-en-epub3.epub"
+      },
+      "expect": {
+        "contains": "纸书页码：第 101–127 页",
+        "data": {
+          "format": "epub",
+          "page_source": "nav"
+        }
       }
     }
   ]

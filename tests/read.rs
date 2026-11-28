@@ -1,11 +1,16 @@
 //! 读一段（v0.2 Phase 4）：每份能读的生成样本，用很小的 max_chars 顺着 `next` 读到底，
 //! 每个字都读到、只读一次、顺序不乱；各种范围的样子。
 
+mod common;
+
 use engine_txt::samples;
 use engine_txt::{Excerpt, Options, Span};
 
-/// 去掉位置标记行和空白，留下读到的字。
-fn body(e: &Excerpt) -> String {
+/// 去掉位置标记行和空白，留下读到的字（EPUB 的见 `common::body`）。
+fn body(e: &Excerpt, epub: bool) -> String {
+    if epub {
+        return common::body(e);
+    }
     e.text
         .split('\n')
         .filter(|l| {
@@ -23,10 +28,6 @@ fn reading_to_the_end_covers_every_char_once() {
         let Ok(doc) = engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default()) else {
             continue;
         };
-        // EPUB 接着读的 next 在 v0.3.0 Phase 4 定
-        if doc.format == engine_txt::Format::Epub {
-            continue;
-        }
         let want: String = doc
             .units
             .iter()
@@ -40,7 +41,7 @@ fn reading_to_the_end_covers_every_char_once() {
                 let e = doc
                     .read(span.as_ref(), max)
                     .unwrap_or_else(|err| panic!("{} max={max}：{err}", s.name));
-                got.push_str(&body(&e));
+                got.push_str(&body(&e, doc.format == engine_txt::Format::Epub));
                 match e.next {
                     Some(n) => {
                         assert_ne!(Some(&n), span.as_ref(), "{} max={max} 原地打转", s.name);
@@ -48,7 +49,7 @@ fn reading_to_the_end_covers_every_char_once() {
                     }
                     None => break,
                 }
-                assert!(round < 10_000, "{} 读不完", s.name);
+                assert!(round < 100_000, "{} 读不完", s.name);
             }
             assert_eq!(got, want, "{} max={max}", s.name);
         }

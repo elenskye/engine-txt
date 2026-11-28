@@ -21,6 +21,7 @@ mod loc;
 mod markdown;
 mod markup;
 mod read;
+mod read_epub;
 mod rtf;
 mod subtitles;
 mod text;

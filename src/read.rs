@@ -1,6 +1,6 @@
-//! 读一段：按范围（行、节、字幕条、时间）挑单元，拼成给模型的文字，太长就截在单元边上，交回接着读的范围。
+//! 读一段：按范围（行、节、字幕条、时间、纸书页码）挑单元，拼成给模型的文字，太长就截在单元边上，交回接着读的范围。
 //!
-//! `txt_read`（v0.2 Phase 5）就是这一层加参数校验；`txt_find` 的范围也用 `Document::select`。
+//! `txt_read`（v0.2 Phase 5）就是这一层加参数校验；`txt_find` 的范围也用 `Document::select`。EPUB 的读法在 `read_epub.rs`。
 
 use std::ops::Range;
 
@@ -29,6 +29,14 @@ pub enum Span {
     Column { line: u32, column: u32, last: u32 },
     /// 纸书页码（含），按页码表的顺序：`first` 到 `last`，`last` 是 `None` 就读到最后。EPUB。
     Pages { first: String, last: Option<String> },
+    /// EPUB 接着读：从书脊第 `spine` 项的第 `block` 块（都从 1 起，没有字的块也算）的第 `column` 个字（从 1 起）读起，
+    /// 读到 `within`（一节或几页）的末尾，`None` 读到书末。上次没读完时 `next` 交这个。
+    Resume {
+        spine: u32,
+        block: u32,
+        column: u32,
+        within: Option<Box<Span>>,
+    },
 }
 
 impl Span {
@@ -93,7 +101,30 @@ impl Span {
         })
     }
 
-    /// `lines` 加 `column`（`txt_read` 的 `column` 参数）：从第一行的第几个字起。`column` 是 1 或不是按行读时原样交回。
+    /// EPUB 接着读的地方 `"3:12"`（书脊第 3 项的第 12 块），读到 `within` 的末尾（`txt_read` 的 `from` 参数，和 `section` 或 `pages` 一起用）。
+    pub fn resume(at: &str, within: Option<Span>) -> Result<Span, Error> {
+        let bad = || {
+            Error::BadRange(format!(
+                "接着读的地方「{}」看不懂，照上次结果里 next 的参数原样传",
+                clip(at.trim())
+            ))
+        };
+        let (a, b) = at.trim().split_once(':').ok_or_else(bad)?;
+        let spine: u32 = a.trim().parse().map_err(|_| bad())?;
+        let block: u32 = b.trim().parse().map_err(|_| bad())?;
+        if spine == 0 || block == 0 || matches!(within, Some(Span::Resume { .. })) {
+            return Err(bad());
+        }
+        Ok(Span::Resume {
+            spine,
+            block,
+            column: 1,
+            within: within.map(Box::new),
+        })
+    }
+
+    /// 加 `column`（`txt_read` 的 `column` 参数）：按行读时从第一行的第几个字起，EPUB 接着读时从那一块的第几个字起。
+    /// `column` 是 1 或别的范围时原样交回。
     pub fn from_column(self, column: u32) -> Span {
         match self {
             Span::Lines { first, last } if column > 1 => Span::Column {
@@ -101,16 +132,35 @@ impl Span {
                 column,
                 last,
             },
+            Span::Resume {
+                spine,
+                block,
+                within,
+                ..
+            } => Span::Resume {
+                spine,
+                block,
+                column: column.max(1),
+                within,
+            },
             other => other,
         }
     }
 }
 
 /// 序列化成 `txt_read` 的参数，直接当 `next` 用：`{"lines": "201-500"}`、`{"lines": "1-1", "column": 2001}`、
-/// `{"section": "…"}`、`{"cues": "51-80"}`、`{"time": "00:20:00,000-00:30:00,000"}`。
+/// `{"section": "…"}`、`{"cues": "51-80"}`、`{"time": "00:20:00,000-00:30:00,000"}`、
+/// EPUB 的 `{"pages": "110-115", "from": "3:12"}`、`{"from": "3:12", "column": 2001}`。
 impl Serialize for Span {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut m = s.serialize_map(None)?;
+        self.entries(&mut m)?;
+        m.end()
+    }
+}
+
+impl Span {
+    fn entries<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         match self {
             Span::Lines { first, last } => {
                 m.serialize_entry("lines", &range_text(*first, *last))?
@@ -133,8 +183,22 @@ impl Serialize for Span {
                     None => format!("{first}-"),
                 },
             )?,
+            Span::Resume {
+                spine,
+                block,
+                column,
+                within,
+            } => {
+                if let Some(w) = within {
+                    w.entries(m)?;
+                }
+                m.serialize_entry("from", &format!("{spine}:{block}"))?;
+                if *column > 1 {
+                    m.serialize_entry("column", column)?;
+                }
+            }
         }
-        m.end()
+        Ok(())
     }
 }
 
@@ -190,6 +254,9 @@ pub struct Excerpt {
 impl Document {
     /// 范围里的单元（下标）。范围不存在报 `BadRange`，说明里写清一共多少。
     pub fn select(&self, span: &Span) -> Result<Range<usize>, Error> {
+        if self.format == crate::Format::Epub {
+            return self.epub_bounds(Some(span)).map(|b| b.range);
+        }
         let units = &self.units;
         let found = |r: Option<Range<usize>>, why: String| {
             r.filter(|r| !r.is_empty()).ok_or(Error::BadRange(why))
@@ -265,17 +332,12 @@ impl Document {
                     .map(|s| s..s + units[s..].iter().take_while(|u| hit(u)).count());
                 found(r, format!("第 {first}–{} 条都是空的", (*last).min(max)))
             }
-            Span::Pages { .. } => {
-                if self.format != crate::Format::Epub {
-                    return Err(Error::BadRange(
-                        "只有 EPUB 有纸书页码，用 lines 或 section".into(),
-                    ));
-                }
-                if self.meta.page_source.is_none() {
-                    return Err(Error::BadRange("这本书没有纸书页码，用 section".into()));
-                }
-                Err(Error::Unsupported("按纸书页码读要到 v0.3.0 Phase 4"))
-            }
+            Span::Pages { .. } => Err(Error::BadRange(
+                "只有 EPUB 有纸书页码，用 lines 或 section".into(),
+            )),
+            Span::Resume { .. } => Err(Error::BadRange(
+                "只有 EPUB 用 from 接着读，照上次结果里 next 的参数原样传".into(),
+            )),
             Span::Time { start_ms, end_ms } => {
                 self.cue_count()
                     .ok_or_else(|| Error::BadRange("只有字幕能按时间读".into()))?;
@@ -298,6 +360,9 @@ impl Document {
     /// 读一段：`span` 为空就从头读；最多 `max_chars` 字，截在单元边上（一个单元就超了的，截在行边上）。
     pub fn read(&self, span: Option<&Span>, max_chars: usize) -> Result<Excerpt, Error> {
         let max_chars = max_chars.max(1);
+        if self.format == crate::Format::Epub {
+            return self.read_epub(span, max_chars);
+        }
         let range = match span {
             Some(s) => self.select(s)?,
             None => 0..self.units.len(),
@@ -425,6 +490,9 @@ impl Document {
     /// 范围里每个单元要看的那一段：按行的两头只取范围里的行，从一行中间起的第一块从那个字起。
     /// 交回（单元下标、文字、它在单元文字里的字节起点）；`txt_find` 在这些文字里找。
     pub(crate) fn scoped(&self, span: Option<&Span>) -> Result<Vec<(usize, &str, usize)>, Error> {
+        if self.format == crate::Format::Epub {
+            return self.epub_scoped(span);
+        }
         let range = match span {
             Some(s) => self.select(s)?,
             None => 0..self.units.len(),
@@ -657,7 +725,7 @@ fn marker(loc: &Loc, column: usize) -> String {
                 format!("〔第 {first}–{last} 行〕")
             }
         }
-        Loc::Epub { .. } => format!("〔{}〕", loc.label()),
+        Loc::Epub { .. } => format!("〔{}〕", loc.label()), // EPUB 不走这里（`read_epub.rs`）
         Loc::Cue { .. } => loc.label(),
     }
 }

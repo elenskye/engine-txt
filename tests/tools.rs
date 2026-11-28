@@ -169,3 +169,147 @@ fn command_line() {
     let (code, _) = cli(&["call", "txt_read", r#"{"file":3}"#]);
     assert_eq!(code, 2);
 }
+
+// ---------- v0.3.0 Phase 4：EPUB ----------
+
+const EN: &str = "samples/out/wealth-en-epub3.epub";
+
+/// 把 next 并进参数里
+fn with_next(mut args: Value, next: &Value) -> Value {
+    let obj = args.as_object_mut().unwrap();
+    for k in ["from", "column"] {
+        obj.remove(k);
+    }
+    obj.extend(next.as_object().unwrap().clone());
+    args
+}
+
+#[test]
+fn epub_reads_go_on_with_next_as_args() {
+    for range in [
+        json!({}),
+        json!({ "pages": "114-119" }),
+        json!({ "section": "3.2" }),
+    ] {
+        let mut args = json!({ "file": EN, "max_chars": 500 });
+        args.as_object_mut()
+            .unwrap()
+            .extend(range.as_object().unwrap().clone());
+        let mut rounds = 0;
+        let mut chars = 0;
+        loop {
+            let out = call("txt_read", args.clone()).unwrap_or_else(|e| panic!("{args}：{e:?}"));
+            assert!(out.text.starts_with(
+                "〔EPUB · 《The Wealth of Nations (test fixture)》 · 纸书页码 101–127〕\n"
+            ));
+            chars += out.data["chars"].as_u64().unwrap();
+            rounds += 1;
+            let Some(next) = out.next else { break };
+            // 原来的范围照带着
+            for (k, v) in range.as_object().unwrap() {
+                assert_eq!(&next[k], v, "{next}");
+            }
+            assert!(
+                out.text
+                    .contains(&format!("接着读：txt_read 加参数 {next}"))
+            );
+            args = with_next(args, &next);
+            assert!(rounds < 500);
+        }
+        assert!(rounds > 1 && chars > 0, "{range}");
+    }
+}
+
+#[test]
+fn epub_args_are_checked() {
+    for (args, kind) in [
+        (json!({ "file": EN, "lines": "1-3" }), "bad_range"),
+        (
+            json!({ "file": EN, "from": "4:5", "lines": "1" }),
+            "bad_args",
+        ),
+        (json!({ "file": EN, "column": 3 }), "bad_args"),
+        (
+            json!({ "file": EN, "pages": "102", "section": "3.1" }),
+            "bad_args",
+        ),
+        (json!({ "file": EN, "from": "x" }), "bad_range"),
+        (json!({ "file": EN, "pages": "abc" }), "bad_range"),
+        (
+            json!({ "file": "samples/out/notes.md", "pages": "1" }),
+            "bad_range",
+        ),
+    ] {
+        let e = call("txt_read", args.clone()).unwrap_err();
+        assert_eq!(&*e.kind, kind, "{args}：{}", e.message);
+    }
+    // column 和 from 一起用
+    let out = call(
+        "txt_read",
+        json!({ "file": EN, "from": "4:5", "column": 814, "pages": "102" }),
+    )
+    .unwrap();
+    assert!(out.text.contains("〔第 3 段，第 814 字起，第 102 页〕"));
+}
+
+#[test]
+fn epub_info_and_outline() {
+    let out = call("txt_info", json!({ "file": EN })).unwrap();
+    assert!(
+        out.text
+            .contains("书名：The Wealth of Nations (test fixture) · 作者：Adam Smith"),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains("目录：7 项"));
+    assert!(
+        out.text
+            .contains("纸书页码：第 101–127 页，27 个分页点（来自 EPUB 3 的 page-list；")
+    );
+    assert!(!out.text.contains(" 行"), "EPUB 不写行数：{}", out.text);
+    assert_eq!(
+        out.data["pages"],
+        json!({ "first": "101", "last": "127", "count": 27 })
+    );
+    let zh = call(
+        "txt_info",
+        json!({ "file": "samples/out/wealth-zh-epub2.epub" }),
+    )
+    .unwrap();
+    assert!(zh.text.contains("纸书页码：没有"));
+    assert_eq!(zh.data["pages"], Value::Null);
+    let out = call("txt_outline", json!({ "file": EN })).unwrap();
+    assert!(
+        out.text
+            .contains("- 3 Book One（第 101 页）\n  - 3.1 CHAPTER I（第 101 页）"),
+        "{}",
+        out.text
+    );
+    let ch2 = &out.data["items"][2]["children"][1];
+    assert_eq!(
+        (&ch2["number"], &ch2["page"], &ch2["spine"]),
+        (&json!("3.2"), &json!("114"), &json!(5))
+    );
+    // 目录序号和标题读到的一样
+    let a = call("txt_read", json!({ "file": EN, "section": "3.2" })).unwrap();
+    let b = call("txt_read", json!({ "file": EN, "section": "CHAPTER II" })).unwrap();
+    assert_eq!(a.text, b.text);
+    // 按页找
+    let f = call(
+        "txt_find",
+        json!({ "file": EN, "query": "pin-maker", "pages": "102" }),
+    )
+    .unwrap();
+    assert!(
+        f.text
+            .starts_with("找到 1 处：\n- Book One › CHAPTER I，第 3 段，第 102 页："),
+        "{}",
+        f.text
+    );
+    let f = call(
+        "txt_find",
+        json!({ "file": EN, "query": "pin-maker", "pages": "114-127" }),
+    )
+    .unwrap();
+    assert_eq!(f.data["total"], 0);
+}

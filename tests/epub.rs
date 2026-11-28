@@ -624,3 +624,266 @@ fn pages_span_needs_an_epub_with_a_page_list() {
     let md = engine_txt::from_bytes(b"# a\n", Some("a.md"), &Options::default()).unwrap();
     assert_eq!(md.select(&span).unwrap_err().kind(), "bad_range");
 }
+
+// ---------- Phase 4：按目录、按页读和找，接着读 ----------
+
+mod common;
+use common::{marks, page_text, plain, read_all};
+use engine_txt::Span;
+
+#[test]
+fn sections_by_number_and_path() {
+    let d = read("wealth-en-epub3.epub");
+    let r = d.select(&Span::section("3.2")).unwrap();
+    for s in [
+        "CHAPTER II",
+        "Book One › CHAPTER II",
+        "book one > chapter ii",
+    ] {
+        assert_eq!(d.select(&Span::section(s)).unwrap(), r, "{s}");
+    }
+    let (c1, c3) = (
+        d.select(&Span::section("3.1")).unwrap(),
+        d.select(&Span::section("3.3")).unwrap(),
+    );
+    assert_eq!(
+        (c1.end, r.end),
+        (r.start, c3.start),
+        "一节到下一个同级的为止"
+    );
+    let book = d.select(&Span::section("3")).unwrap();
+    assert!(
+        book.start <= c1.start && book.end == c3.end,
+        "上一级含下面的小节"
+    );
+    // 每一节都只在自己的章里
+    for i in r.clone() {
+        assert!(epub_loc(&d.units[i]).2.ends_with("CHAPTER II"));
+    }
+    let e = d.read(Some(&Span::section("3.2")), 100_000).unwrap();
+    assert!(
+        e.text
+            .starts_with("〔Book One › CHAPTER II〕\n\n〔第 114 页〕\n## CHAPTER II\n\n### OF THE PRINCIPLE WHICH GIVES OCCASION TO THE DIVISION OF LABOUR.\n\n〔第 1 段，第 114 页〕\nTHIS division"),
+        "{}",
+        &e.text[..200]
+    );
+    assert!(e.next.is_none());
+    // 三章分开读，合起来是整篇去掉篇名
+    let parts: String = ["3.1", "3.2", "3.3"]
+        .iter()
+        .map(|s| read_all(&d, Some(Span::section(s)), 100_000).0)
+        .collect();
+    let whole = read_all(&d, Some(Span::section("3")), 100_000).0;
+    assert!(whole.starts_with("BOOKIOFTHECAUSES") && whole.ends_with(&parts));
+    assert_eq!(read_all(&d, Some(Span::section("3")), 50).0, whole);
+    // 中文目录：章名是粗体的 <p>
+    let zh = read("wealth-zh-epub2.epub");
+    let e = zh.read(Some(&Span::section("第二章")), 100_000).unwrap();
+    assert!(e.text.starts_with("〔第一编"), "{}", e.text);
+    assert!(!e.text.contains("第三章 论分工受市场范围的限制"));
+    assert_eq!(
+        zh.select(&Span::section("第二章")).unwrap(),
+        zh.select(&Span::section("第二章 论分工的原由")).unwrap()
+    );
+    // 「CHAPTER I」只找「CHAPTER I」，不找「CHAPTER II」
+    assert_eq!(
+        d.select(&Span::section("CHAPTER I")).unwrap(),
+        d.select(&Span::section("3.1")).unwrap()
+    );
+    // 出错
+    let err = d.select(&Span::section("9")).unwrap_err();
+    assert_eq!(err.kind(), "bad_range");
+    assert!(err.to_string().contains("目录里没有「9」"), "{err}");
+    let err = d.select(&Span::lines("1-3").unwrap()).unwrap_err();
+    assert!(err.to_string().contains("EPUB 没有行号"), "{err}");
+    assert!(err.to_string().contains("页码从 101 到 127"), "{err}");
+}
+
+#[test]
+fn pages_start_and_end_at_page_breaks() {
+    let d = read("wealth-en-epub3.epub");
+    for (first, last) in [
+        ("101", "101"),
+        ("102", "103"),
+        ("114", "119"),
+        ("127", "127"),
+    ] {
+        let span = Span::pages(&format!("{first}-{last}")).unwrap();
+        let want = page_text(&d, first, last);
+        assert!(!want.is_empty());
+        for max in [100_000, 300, 7] {
+            assert_eq!(
+                read_all(&d, Some(span.clone()), max).0,
+                want,
+                "{first}-{last} max={max}"
+            );
+        }
+    }
+    // 从段中间起：标出第几个字起、哪一页
+    let e = d.read(Some(&Span::pages("102").unwrap()), 100_000).unwrap();
+    assert!(
+        e.text
+            .starts_with("〔Book One › CHAPTER I〕\n\n〔第 3 段，第 32 字起，第 102 页〕\n"),
+        "{}",
+        &e.text[..120]
+    );
+    // 跨页的段：段中间插分页标记
+    let e = d
+        .read(Some(&Span::pages("102-103").unwrap()), 100_000)
+        .unwrap();
+    assert!(e.text.contains("〔第 103 页〕"));
+    // 一页一页读，合起来不重不漏
+    for name in [
+        "wealth-en-epub3.epub",
+        "wealth-en-epub2-split.epub",
+        "ncx-pagelist.epub",
+        "anchors.epub",
+    ] {
+        let d = read(name);
+        let m = marks(&d);
+        let pages: Vec<String> = m.iter().map(|x| x.2.clone()).collect();
+        let each: String = pages
+            .iter()
+            .map(|p| read_all(&d, Some(Span::pages(p).unwrap()), 50).0)
+            .collect();
+        assert_eq!(
+            each,
+            page_text(&d, &pages[0], pages.last().unwrap()),
+            "{name}"
+        );
+        // 读到最后
+        let open = Span::pages(&format!("{}-", pages[0])).unwrap();
+        assert_eq!(
+            read_all(&d, Some(open), 100_000).0,
+            page_text(&d, &pages[0], pages.last().unwrap()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn page_errors_say_what_pages_there_are() {
+    let d = read("wealth-en-epub3.epub");
+    let err = d.select(&Span::pages("999").unwrap()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "没有这一段：没有第 999 页；这本书的页码从 101 到 127，一共 27 页。"
+    );
+    let err = d.select(&Span::pages("110-105").unwrap()).unwrap_err();
+    assert!(
+        err.to_string().contains("第 105 页在第 110 页前面"),
+        "{err}"
+    );
+    // 页码不分大小写（anchors.epub 有罗马数字页 iv）
+    let a = read("anchors.epub");
+    assert_eq!(
+        a.select(&Span::pages("IV").unwrap()).unwrap(),
+        a.select(&Span::pages("iv").unwrap()).unwrap()
+    );
+}
+
+#[test]
+fn resume_points_round_trip() {
+    let pages = Span::pages("102").unwrap();
+    let r = Span::resume("4:5", Some(pages.clone())).unwrap();
+    assert_eq!(
+        serde_json::to_value(&r).unwrap(),
+        serde_json::json!({ "pages": "102", "from": "4:5" })
+    );
+    assert_eq!(
+        serde_json::to_value(r.clone().from_column(814)).unwrap(),
+        serde_json::json!({ "pages": "102", "from": "4:5", "column": 814 })
+    );
+    assert_eq!(
+        serde_json::to_value(Span::resume(" 3:12 ", None).unwrap()).unwrap(),
+        serde_json::json!({ "from": "3:12" })
+    );
+    for bad in ["0:1", "3:0", "a:b", "3", ""] {
+        assert_eq!(
+            Span::resume(bad, None).unwrap_err().kind(),
+            "bad_range",
+            "{bad}"
+        );
+    }
+    assert!(Span::resume("1:1", Some(r)).is_err(), "不能套着接着读");
+    let d = read("wealth-en-epub3.epub");
+    // 不在范围里
+    let out = Span::resume("1:1", Some(Span::pages("114").unwrap())).unwrap();
+    assert_eq!(d.select(&out).unwrap_err().kind(), "bad_range");
+    // 没有这一块
+    assert!(d.select(&Span::resume("4:999", None).unwrap()).is_err());
+    // 别的格式不用 from
+    let md = engine_txt::from_bytes(b"# a\n\nb\n", Some("a.md"), &Options::default()).unwrap();
+    assert_eq!(
+        md.select(&Span::resume("1:1", None).unwrap())
+            .unwrap_err()
+            .kind(),
+        "bad_range"
+    );
+    // 整本书顺着 next 读到底：每个字一次
+    let all: String = d.units.iter().map(|u| plain(&u.text)).collect();
+    let (got, rounds) = read_all(&d, None, 2000);
+    assert_eq!(got, all);
+    assert!(rounds > 10);
+}
+
+#[test]
+fn find_within_pages_and_sections() {
+    let d = read("wealth-en-epub3.epub");
+    // 段中间换页处：前后各取一截去找，页码各是各的
+    let (i, at, page) = marks(&d).into_iter().find(|m| m.1 > 20).unwrap();
+    let t = &d.units[i].text;
+    let after: String = t[at..].chars().take(15).collect();
+    let before: String = t[..at]
+        .chars()
+        .rev()
+        .take(15)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let prev = marks(&d)
+        .into_iter()
+        .take_while(|m| (m.0, m.1) < (i, at))
+        .last()
+        .unwrap()
+        .2;
+    let hit_page = |q: &str, span: Option<&Span>| -> Vec<String> {
+        engine_txt::find(&d, &Query::new(q), span, &Cancel::new())
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| match &h.location {
+                Loc::Epub { page, .. } => page.clone().unwrap_or_default(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+    assert_eq!(hit_page(&after, None), vec![page.clone()], "{after}");
+    assert_eq!(hit_page(&before, None), vec![prev.clone()], "{before}");
+    // 只在这一页里找：前一页的那截找不到
+    let this = Span::pages(&page).unwrap();
+    assert_eq!(hit_page(&after, Some(&this)), vec![page.clone()]);
+    assert!(hit_page(&before, Some(&this)).is_empty());
+    assert_eq!(
+        hit_page(&before, Some(&Span::pages(&prev).unwrap())),
+        vec![prev]
+    );
+    // 按章找
+    let f = engine_txt::find(
+        &d,
+        &Query::new("pin"),
+        Some(&Span::section("3.2")),
+        &Cancel::new(),
+    )
+    .unwrap();
+    for h in &f.hits {
+        assert!(
+            h.location.label().contains("CHAPTER II"),
+            "{}",
+            h.location.label()
+        );
+    }
+    let all = engine_txt::find(&d, &Query::new("pin"), None, &Cancel::new()).unwrap();
+    assert!(all.total > f.total);
+}

@@ -1,78 +1,105 @@
 # HANDOFF
 
-更新：2026-11-28 · v0.3.0 Phase 1–3 完成 · 本机 Claude Code（站主让 3、4 两期一起做，不经 Codex）
+更新：2026-11-28 · v0.3.0 Phase 1–4 完成 · 本机 Claude Code（站主让 3、4 两期一起做，不经 Codex）
 
-> 准则更新（2026-11-28）：「五」加了「花钱的规矩」（一次超过 $0.5 或算不出、这个服务 24 小时合计超过 $5 才问站主，按服务分开，引擎算、引擎记共用账本，总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`：开工、每轮 commit 之后、发版打 tag 之后三档，中间产物放 `local/runs/v<版本>/`、`local/tmp/`，`0013`）；「三」加了「引擎带的大文件」（App 用 `cp -c` 放一份 APFS 克隆，`0012`）。共用的代码是 engine-core v0.4.0 的 `spend` 和 `engine-clean`。本引擎：钉 engine-core v0.4.1（git tag，已推），加了 `scripts/clean.sh` 和开工钩子，`./scripts/check.sh` 通过（2026-11-28，在总仓库的会话里做的）。本引擎没有付费调用、没有大文件。11-27 的「改用到的引擎」（「二」末尾，`0009`）照旧。
-
-> **2026-11-28 另做了一件（engine-excel v0.2 Phase 4 的会话，站主同意改本仓库）**：编码识别搬进了 engine-core v0.3.0（feature `encoding`，它的 `decisions/0008`）。本仓库 `src/encoding.rs` 只剩把 `DecodeError` 换成本引擎 `Error` 的一层（规矩和测试都在 engine-core），`Encoding`、`DetectedBy`、`Newline`、`Decoded` 改成再导出（JSON 不变），EPUB 用 engine-core 的 `declared`，去掉了 `chardetng`。**engine-core 的 tag `v0.3.0` 还没推上 GitHub，`Cargo.toml` 暂时指本机 `../engine-core`**（还没推的 tag 用不了 `[patch]`）；推上去以后照 `Cargo.toml` 里的注释换回 git tag（Phase 6 收尾前一定要换）。`./scripts/check.sh`、`real_files`（9 个）、Linux 编译检查都过了。一笔 commit：`v0.3.0: use engine-core encoding`。Phase 3 照旧等站主说「进入下一期」。
+> 准则（2026-11-28）：「五」有「花钱的规矩」（总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`，`0013`）；「三」有「引擎带的大文件」（`0012`）；「二」末尾「改用到的引擎」（`0009`）。本引擎没有付费调用、没有大文件。编码识别在 engine-core（feature `encoding`，它的 `decisions/0008`），本仓库 `src/encoding.rs` 只剩换错误的一层；`Cargo.toml` 钉 engine-core 的 git tag `v0.4.1`（已推，没有本机路径的 `[patch]`）。
 
 ## 现在在哪
 
-v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1–3 做完、提交了，接着做 Phase 4（站主让 3、4 两期一起做）。没打 tag（v0.3.0 在 Phase 6 收尾时发）。
+v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1–4 做完、提交了，**停在这里等站主说「进入下一期」开 Phase 5（Pomelo 的 Markdown 写法）**。没打 tag（v0.3.0 在 Phase 6 收尾时发）。
+
+| Phase | 做了什么 | commit |
+| --- | --- | --- |
+| 1 类型与样本 | 新类型（`Unit.links`、`Unit.html`、`Meta.tags`、`Meta.warnings`、`Span::Pages`、`UnitKind::Callout`）、`markup.rs`、`zip`、51 份生成样本 | `d0e481b` |
+| 2 EPUB 读取 | `src/epub.rs`，块和单元一一对应，`decisions/0007` | `7c1d197` |
+| 3 和 Pith 逐字对照 | `local/compare/` + `tests/compare.rs`，结果在 `docs/compare-epub.md` | `8876bf8` |
+| 4 EPUB 的读和找 | `src/read_epub.rs`、四份工具清单，`decisions/0008` | 本轮第二笔 |
 
 ### Phase 3：和 Pith 逐字对照
 
-- `local/compare/`（不进 Git）：按路径依赖 Pith 本机 `crates/concept-engine` 的小程序（只读，Pith 的 `git status` 是干净的），把 Pith 读三份夹具和 `local/epub/` 九本书的 `Book` 存成 JSON（`local/compare/out/`）。
-- `tests/compare.rs`：读 JSON 逐块比元数据、页码来源、提示、每块的文字 / id / 分页点 / 注释引用 / HTML 线索（按字换成字节）、目录项的标题 / 层级 / 指到哪一块。故意不一样的归到 `KNOWN` 的种类，别的都算错。
-- **结果：三份夹具（Pith 拼的和本引擎照搬的样本）和九本书逐块一致**，只有四本书的 `identifier` 取的不是 Pith 列表的第一个（本引擎取 `unique-identifier` 指的那个，故意的）。`pre`、拆分前文件名、大小写、非 UTF-8 这些故意的差别在真书里一处也没碰到。写进 `docs/compare-epub.md`。
-- Phase 2 看到的「id 落在没有字的块上」定了：不改（Pith `text.rs` 照这个认注释，改了接入时对不上）。
+- `local/compare/`（不进 Git）：按路径依赖 Pith 本机 `crates/concept-engine` 的小程序（只读，跑完 Pith 的 `git status` 是干净的）。它把 Pith 读三份夹具和 `local/epub/` 九本书的 `Book` 存成 JSON，放在 `local/compare/out/`。
+- `tests/compare.rs`：读 JSON 逐块比，比的项目：
+  - 元数据、页码来源、提示；
+  - 每块的文字、id、分页点、注释引用、HTML 线索（Pith 按字的位置换成字节再比）；
+  - 目录项的标题、层级、指到哪一块。
 
-### Phase 1：类型与样本（commit `d0e481b`）
+  故意不一样的归到 `KNOWN` 的几个种类，别的一律算错。
+- **结果：逐块一致**。三份夹具（Pith 拼的、本引擎照搬的样本都比了）和九本书一共 25134 块、5530 个 id、566 个分页点、1991 个注释引用、768 个目录项。唯一的差别是四本书的 `identifier` 不是 Pith 列表的第一个：本引擎取 `unique-identifier` 指的那个，是故意的。
+  - `pre`、拆分前的文件名、文件名大小写、非 UTF-8 这几样故意的差别，在真书里一处也没碰到。
+- Phase 2 留下的「id 落在没有字的块上」定了：**不改**。Pith `text.rs` 照这个行为认注释，改了接入时就对不上。App 按注释引用找正文时往后看一个单元，这条写进了 `docs/toolkit.md`。
 
-- 版本 0.3.0；`rust-version` 1.85 → 1.88（`zip` 9 要 1.88，从 Pith 搬来的代码用了 let 链和 `as_chunks`）；按新版 clippy 收了旧代码里几处 `if`、`chunks_exact`（行为不变）。
-- 新的公共类型（设计稿 §2 定稿，都是加）：`Unit.links`（`Link`、`LinkKind`）、`Unit.html`（`HtmlHints`）、`Meta.tags`、`Meta.warnings`、`Span::Pages`（`Span::pages("110-115")`，非 EPUB 和没有页码表的报 `bad_range`，按页挑单元 Phase 4 做）、`UnitKind::Callout { callout: CalloutKind }`（字段叫 `callout`，因为 JSON 的 `kind` 已经是种类标签）。
-- `src/markup.rs` 从 Pith 原样搬来（只排了版），带它的 3 个测试。依赖 `zip` `^9.4.1`（只开 `deflate-flate2-zlib-rs`，锁在 9.7.3），登记了 `THIRD_PARTY.md`。
-- 生成样本：`src/samples/epub.rs`——照 Pith `fixture.rs` 的三份（英文 EPUB 3、英文 EPUB 2 拆分版、中文 EPUB 2；文字从 Pith 复制到 `samples/wealth/`）加 8 份小书（`ncx-pagelist`、`anchors`、`font-obfuscation`、`encrypted`、`broken`、`no-container`、`empty-spine`、`sniff-epub`）；`pomelo-note.md`（设计稿 §3.7 表里每一样，`Expect.tags`、`Expect.links` 写着 Phase 5 该认出的）。一共 51 份，`cargo run --example samples --features samples` 落到 `samples/out/`。
+### Phase 4：EPUB 的读和找
 
-### Phase 2：EPUB 读取（本轮第二笔 commit）
+- `src/read_epub.rs`（`Document::select`、`read`、`scoped` 遇到 EPUB 都转到这里）：
+  - **`section`**：目录序号或标题路径（照 Markdown：先完全一样，再结尾一样）。EPUB 另加一条：最后一级可以只写开头，「第二章」找「第二章 论分工的原由」，但「CHAPTER I」不会找到「CHAPTER II」。一节到下一个同级或上级目录项为止，含小节。
+  - **`pages`**：按分页点的顺序，两头在段中间截开。最后一页后面没有分页点时，读到那一份正文的末尾（企鹅版第 570 页后面是没有页码的第二册）。页码不分大小写；没有的页报 `bad_range`，说明写「这本书的页码从 101 到 127，一共 27 页」。
+  - **接着读**：新加 `Span::Resume`。`next` 是原来的范围加 `from`（书脊项:块），从块中间停下时再加 `column`，比如 `{"pages": "102", "from": "4:5", "column": 814}`。`Span::resume("4:5", 范围)`、`from_column` 也认它。一块就超过 `max_chars` 的，截在句子边上。
+  - **读出来的样子**（`decisions/0008`）：
+    - 章变了先写一行章的路径「〔Book One › CHAPTER I〕」；
+    - 标题写成 `#`，页码变了时前一行写「〔第 101 页〕」；
+    - 每段前写「〔第 3 段，第 32 字起，第 102 页〕」；
+    - 段中间换页的地方插「〔第 103 页〕」；
+    - 没有字的单元不写。
 
-- `src/epub.rs`：Pith `epub.rs` 的读法照搬（容器 → OPF → nav / ncx 目录 → page-list / ncx pageList / page-map.xml / 正文锚点 → 块），块和单元一一对应；`Loc::Epub`、`outline`、元数据、`page_source`、`warnings`、`html` 线索、单元种类。`from_bytes` / `open` 都接上了。
-- 定下的事和故意和 Pith 不一样的地方写进 `docs/decisions/0007-epub-reading.md`，要点：
-  - 位置按字节；没有字的块也留着（目录项、注释的 id 落在上面），`paragraph` 是 0；
-  - **`chapter` 是目录路径**（「第一部 › 一」）而不是只有标题：《一九八四》三部里都有「一」到「八」，只写「一」分不清；
-  - `pre` 里的换行和缩进照留；
-  - `drm`（加密了正文、目录、OPF；只混淆字体的照读）、`damaged`、解压上限（单个文件 64 MB、总量 `max_bytes`）、每份正文前查取消；
-  - **能读 Apple Books 存成文件夹的 EPUB**：站主给的《全球通史》就是这种，`open` 文件夹即可；
-  - 文件名大小写对不上再找一次、目录指到拆分前的文件名也能对上、不是 UTF-8 的正文照声明的编码解。
-- `Loc::label()`：目录之前的单元写文件名；标题（第 0 段）不写「第 0 段」。`txt_read` 的 EPUB 位置标记暂时就是 `label()`，Phase 4 再定。
-- `examples/dump.rs`：打印一份文件读出来的样子（元数据、目录、每个单元的位置、种类、HTML 线索、分页点、注释），给人核对用；`examples/probe.rs` 把 `.epub` 文件夹当一本书。
-- `docs/compare-epub.md` 先列了故意不一样的地方和 Phase 2 顺手看到的三件事（Phase 3 补全）。
-- `ROADMAP.md` Phase 5「做完的样子」加了一条：不是 Pomelo 写的 Markdown，单元、位置、目录和改之前逐字一样。
+    原定每段都写全「〔第二章，第 14 段，第 110 页〕」，但真书的章路径太长，所以改成只在变了的时候写一次。
+- `src/tools.rs`：
+  - 参数：`pages` 是第五种范围；`from` 和 `section`、`pages`、`column` 一起用。组合不对报 `bad_args`，EPUB 用 `lines` 报 `bad_range`。
+  - `txt_info` 给 EPUB 的书名、作者、出版者、目录项数、纸书页码（第几页到第几页、几个分页点、从哪来）、提示；EPUB 不写行数。`data` 加了 `publisher`、`identifier`、`page_source`、`pages`、`warnings`。
+  - `txt_outline` 给 EPUB 的起始页码（`data` 带 `spine`、`file`、`page`）。
+  - `txt_read` 的开头写书名和页码范围。
+- 新加的公共接口（都是加）：`Span::Resume`、`Span::resume`、`PageSource::label()`。
+- 四份清单补了 EPUB 的说明、参数和 9 个例子（`check_examples` 全跑）；`docs/toolkit.md` 加了「EPUB」一节；`docs/design.md` §2、§3.3 第 8 条定稿；`ROADMAP.md` Phase 3、4 标完成。
 
 ### 站主给的资料（都在 `local/`，不进 Git）
 
-- `local/md/pomelo/`：96 篇见字如面导出（NUS-ISS、思维模型、财富），30 个附件。有标签（多级）、柚子链接、`==` 高亮、折叠记号、公式；没有提示框和 `:pm-图标:`（生成样本里有）。
-- `local/epub/`：《一九八四》《动物农场》《美丽新世界》《仿生人会梦见电子羊吗》《你一生的故事》《卡夫卡中短篇小说全集》《全球通史》（文件夹）+ Pith 的企鹅英文版、杨敬年中译本《国富论》。桌面上那两本《国富论》和 Pith 的逐字节一样，没另存。**没有一本带纸书页码的中文书，也没有带版权保护的**（见「等站主」）。
+- `local/md/pomelo/`：96 篇见字如面导出（Phase 5 用）。
+- `local/epub/`：《一九八四》《动物农场》《美丽新世界》《仿生人会梦见电子羊吗》《你一生的故事》《卡夫卡中短篇小说全集》《全球通史》（文件夹），加上 Pith 的企鹅英文版和杨敬年中译本《国富论》。**没有一本带纸书页码的中文书，也没有带版权保护的**（见「等站主」）。
 
 ## 测试
 
-- Phase 3：`cd local/compare && cargo run --release -- "$PWD/.."`，再 `ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test compare -- --nocapture`：**2 个通过**（夹具 6 组、九本书一共 25134 块、3530 个 id、566 个分页点、1994 个注释引用、768 个目录项逐一对上）。
-
 - `./scripts/check.sh`：**通过**（fmt、`cargo test`、clippy `-D warnings`，带不带 `samples` 两组）。
-- `cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples`：**通过**。
-- `tests/epub.rs` 18 个：容器结构；每份样本读出或报对的错；EPUB 3 和 EPUB 2 拆分版读出一样的单元、分页点、目录；英文三章 11 / 5 / 8 段、页码从 101 起不重不漏；段内分页点前后命中的页码不同；中文的章名（粗体 `<p>`）、旁注、注释引用都指得到；ncx pageList、封面只有图、`linear="no"`、找不到的文件进提示；锚点页码（`filepos`、`pagebreak` 不算）、各种块的种类、`pre`、表格、两种 noteref、指数上标；`drm`、`damaged`、没有 mimetype 照读；压缩炸弹报 `too_large`；取消；Apple Books 文件夹和压缩包读出一样；find 精确到段内的页。
-- `ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test real_files`：**9 个通过**。九本书都读得出、有目录；注释引用指向的 id 全找得到（企鹅版 131 个、杨敬年译本 1835 个）；企鹅版第一篇第 1–3 章在第 109–126 页（和 Pith `tests/real_books.rs` 一样），页码来源 ncx（照 Pith 的顺序）；随机截 300 段去找，2700 段里 2699 段在原来那一块整句找到（没找到的是「five-and-」，结尾的连字符按断词处理）。最慢的企鹅版 release 下 0.3 秒。
+- `cargo check --target aarch64-unknown-linux-gnu --all-targets`，带不带 `--features samples`：**都通过**。
+- `tests/epub.rs` 23 个（Phase 4 新加 5 个）：
+  - 按目录序号、路径、标题开头读一节，三章分开读合起来等于整篇（去掉篇名）；
+  - 按页读，结果和不经引擎自己算的逐字一样（`max_chars` 取 100000、300、7 各一次）；
+  - 四份有页码的样本，一页一页读合起来不重不漏，`110-` 读到最后；
+  - 页码出错的说明、页码大小写；
+  - `from` 的写法和来回转换、不在范围里、别的格式不收；
+  - 段中间换页处前后各取一截去找，页码各是各的，按页、按章找只在范围里。
+- `tests/read.rs`：**每份生成样本（EPUB 也包括在内）**用 1、30、700、5000 字顺着 `next` 读到底，每个字只读一次。
+- `tests/tools.rs` 9 个：
+  - EPUB 整本、按页、按章用 `max_chars` 500 照 `next` 接着读到底，原来的范围一直带着；
+  - 参数组合出错；
+  - `txt_info`、`txt_outline`、`txt_find` 的 EPUB 结果。
+- `tests/common/mod.rs`：EPUB 读的测试共用的辅助函数。认位置标记时只认引擎写的那种（「第」后面有空格），杨敬年译本里「〔第一编导读〕」这样的正文不会被当成标记。
+- 用真书的两组（先跑 `cd local/compare && cargo run --release -- "$PWD/.."`）：
+  - `ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test compare`：**2 个通过**。
+  - `ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test real_files`：**10 个通过**。新的一个是九本书都：顺着 `next` 整本读到底；每一节（一共 768 节）读到的正好是那一节；企鹅版 566 页一页一页读，合起来正好是第一页到最后一页。432 份真实文件顺着 `next` 都读得到底。
 
 ## 未完成与已知问题
 
-- EPUB 的 `txt_read` 接着读（`next`）、`section` 按目录读、`pages` 按页读、四份工具清单的 EPUB 说明：**Phase 4**。现在 `tests/read.rs` 和 `real_files` 的「顺着 next 读到底」先跳过了 EPUB；`txt_info` 还不显示页码来源。
 - Pomelo 的标签、链接、提示框、find 去掉记号：**Phase 5**（类型和样本已经有了，`meta.tags`、`links` 现在还是空的）。
+- 企鹅版目录最外层是整本书，所以章的路径很长（「The Wealth of Nations Books I-III › The Wealth of Nations › Book One › CHAPTER I」）。照实交出：`txt_read` 只在章变了时写一次，`txt_find` 每处都写全；`section` 可以只写后几级。
+- 中文书正文里也有「〔〕」，和位置标记用的括号一样。引擎写的标记「第」后面有空格，对得出来，但模型读的时候要靠这个空格分辨。
 - 《美丽新世界》的作者读出来是「奥尔德斯&#183;赫胥黎」：书的 OPF 转义了两次，Pith 也一样，没改。
-- 企鹅版目录最外层是整本书「The Wealth of Nations Books I-III」，所以章的路径很长（「The Wealth of Nations Books I-III › The Wealth of Nations › Book One › CHAPTER I」）。照实交出；Phase 4 定 `section` 写法时可以只写后几级（同 Markdown）。
-- README 还写着 v0.2.0，Phase 6 收尾时改。
-- RTF、Big5 副本那几条照旧（见 v0.2）。
+- README 还写着 v0.2.0，Phase 6 收尾时改。RTF、Big5 副本那几条照旧（见 v0.2）。
 
 ## 等站主
 
-1. **说「进入下一期」**开 Phase 3（和 Pith 逐字对照：建 `local/compare/` 小程序读 Pith 本机 concept-engine，只读）。
-2. **补资料（可选，Phase 4、6 用，不挡开发）**：现在没有一本带纸书页码的中文书，`pages` 只能用英文企鹅版和生成样本核对；也没有带版权保护的书核对 `drm`。有的话放进去：
+1. **说「进入下一期」**开 Phase 5（Pomelo 的 Markdown 写法）。
+2. **补资料（可选，Phase 6 用，不挡开发）**：现在没有一本带纸书页码的中文书，`pages` 只核对了英文企鹅版和生成样本；也没有带版权保护的书，`drm` 没在真书上核对过。有的话放进去：
 
    ```bash
    open ~/Documents/GitHub/personal-engine-studio/engine-txt/local/epub
    ```
 
-   把书拖进这个文件夹就行（Apple Books 里的书右键「在访达中显示」再拖，文件夹形式的也认）。出版社正版、阅读器里能看到「第 N 页」的最好。
+   把书拖进这个文件夹就行。Apple Books 里的书右键「在访达中显示」再拖，文件夹形式的也认。最好是出版社正版、阅读器里能看到「第 N 页」的。
 
 ## 下一轮
 
-站主说「进入下一期」后做 Phase 3：`local/compare/`（不进 Git）建一个小程序按路径依赖 Pith 的 concept-engine，把它读三份夹具和九本书的 `Book` 存成 JSON；`tests/` 读 JSON 逐块比（文字、id、分页点、注释引用、HTML 线索按字换成字节后比；目录、页码表、页码来源、提示），不一致的写进 `docs/compare-epub.md`。已知会不一样的：`pre`、目录指到拆分前的文件名、`decisions/0007` 那张表。
+站主说「进入下一期」后做 Phase 5，照 `ROADMAP.md` 那一行：
+
+1. **先存一份改之前的结果**：v0.2 的样本和 `local/md/` 里不是 Pomelo 写的文档，读出来的单元、位置、目录都存下来，改完要逐字一样。
+2. 解析开提示框、公式、双链；`markdown::Plain` 去掉 `==`、色块、`~`、提示框记号、`[[ ]]`、`:pm-图标:`、折叠记号。
+3. `meta.tags` 照 Pomelo `tags.rs`；`Unit.links`。
+4. 照抄 Pomelo 取标签、认链接的函数，在 `pomelo-note.md` 和 `local/md/pomelo/` 上对照，差别写进 `docs/compare-markdown.md`。

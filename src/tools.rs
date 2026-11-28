@@ -81,9 +81,10 @@ fn load(args: &Value, ctx: &Ctx<'_>) -> Result<Document, ToolError> {
     crate::from_bytes(&bytes, name, &opts).map_err(tool_error)
 }
 
-/// `lines` / `section` / `cues` / `time` 四选一（`lines` 可以带 `column`）。
+/// `lines` / `section` / `cues` / `time` / `pages` 五选一（`lines` 可以带 `column`）；EPUB 接着读的 `from`
+/// 可以和 `section`、`pages` 一起，也可以带 `column`。
 fn span(args: &Value) -> Result<Option<Span>, ToolError> {
-    let given: Vec<(&str, &str)> = ["lines", "section", "cues", "time"]
+    let given: Vec<(&str, &str)> = ["lines", "section", "cues", "time", "pages"]
         .iter()
         .filter_map(|k| {
             args[*k]
@@ -97,27 +98,58 @@ fn span(args: &Value) -> Result<Option<Span>, ToolError> {
     if given.len() > 1 {
         return Err(bad(
             "范围只能给一种。",
-            "lines、section、cues、time 选一个；不给就是整份。",
+            "lines、section、cues、time、pages 选一个；不给就是整份。",
         ));
     }
+    let from = args["from"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
     let column = args["column"].as_u64();
-    if column.is_some() && given.first().is_none_or(|(k, _)| *k != "lines") {
+    if column.is_some() && from.is_none() && given.first().is_none_or(|(k, _)| *k != "lines") {
         return Err(bad(
-            "column 要和 lines 一起用。",
+            "column 要和 lines 或 from 一起用。",
             "照上次结果里 next 的参数原样传。",
         ));
     }
-    let Some((key, value)) = given.first() else {
-        return Ok(None);
+    if from.is_some()
+        && given
+            .first()
+            .is_some_and(|(k, _)| !matches!(*k, "section" | "pages"))
+    {
+        return Err(bad(
+            "from 只和 section、pages 一起用。",
+            "照上次结果里 next 的参数原样传。",
+        ));
+    }
+    let column = column.unwrap_or(1).min(u32::MAX as u64) as u32;
+    let range = match given.first() {
+        None => None,
+        Some((key, value)) => Some(
+            match *key {
+                "lines" => Span::lines(value).map(|s| s.from_column(column)),
+                "section" => Ok(Span::section(value)),
+                "cues" => Span::cues(value),
+                "pages" => Span::pages(value),
+                _ => Span::time(value),
+            }
+            .map_err(tool_error)?,
+        ),
     };
-    let span = match *key {
-        "lines" => Span::lines(value)
-            .map(|s| s.from_column(column.unwrap_or(1).min(u32::MAX as u64) as u32)),
-        "section" => Ok(Span::section(value)),
-        "cues" => Span::cues(value),
-        _ => Span::time(value),
-    };
-    span.map(Some).map_err(tool_error)
+    match from {
+        Some(at) => Span::resume(at, range)
+            .map(|s| Some(s.from_column(column)))
+            .map_err(tool_error),
+        None => Ok(range),
+    }
+}
+
+/// EPUB 的分页点：（第一页，最后一页，一共几个）
+fn page_range(doc: &Document) -> Option<(String, String, usize)> {
+    let mut pages = doc.units.iter().flat_map(|u| u.breaks.iter());
+    let first = pages.next()?;
+    let (last, n) = pages.fold((first, 1), |(_, n), b| (b, n + 1));
+    Some((first.page.clone(), last.page.clone(), n))
 }
 
 fn format_key(f: Format) -> Value {
@@ -174,9 +206,18 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
     let mut text = head.join(" · ");
     let cues = doc.units.iter().filter(|u| u.kind == UnitKind::Cue).count();
     let mut counts = vec![size(m.bytes)];
-    if doc.format != Format::Subtitles {
-        counts.push(format!("{} 行", m.lines));
-        counts.push(format!("{} 段", doc.units.len()));
+    let paragraphs = if doc.format == Format::Epub {
+        doc.units.iter().filter(|u| !u.text.is_empty()).count()
+    } else {
+        doc.units.len()
+    };
+    match doc.format {
+        Format::Subtitles => {}
+        Format::Epub => counts.push(format!("{paragraphs} 段")),
+        _ => {
+            counts.push(format!("{} 行", m.lines));
+            counts.push(format!("{paragraphs} 段"));
+        }
     }
     counts.push(format!("{} 字", doc.chars()));
     text += &format!("\n大小：{}", counts.join(" · "));
@@ -186,6 +227,7 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
             "作者",
             (!m.creators.is_empty()).then(|| m.creators.join("、")),
         ),
+        ("出版者", m.publisher.clone()),
         ("日期", m.date.clone()),
         ("语言", m.language.clone()),
     ]
@@ -229,6 +271,24 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
     if doc.format == Format::Rtf {
         text += "\n行号指转成纯文字后的行（RTF 的粗体、颜色不留）。";
     }
+    let pages = page_range(&doc);
+    if doc.format == Format::Epub {
+        text += &if n_headings > 0 {
+            format!("\n目录：{n_headings} 项（txt_outline 看目录，txt_read 的 section 按目录读）")
+        } else {
+            "\n目录：没有（从头读，或按 pages 读）".to_string()
+        };
+        text += &match (&pages, m.page_source) {
+            (Some((a, b, n)), Some(src)) => format!(
+                "\n纸书页码：第 {a}–{b} 页，{n} 个分页点（来自 {}；txt_read、txt_find 的 pages 按页读、找）",
+                src.label()
+            ),
+            _ => "\n纸书页码：没有（引用时写章和段）".to_string(),
+        };
+        for w in &m.warnings {
+            text += &format!("\n提示：{w}");
+        }
+    }
     let data = json!({
         "format": format_key(doc.format),
         "encoding": m.encoding,
@@ -240,11 +300,16 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
         "title": m.title,
         "creators": m.creators,
         "language": m.language,
+        "publisher": m.publisher,
         "date": m.date,
+        "identifier": m.identifier,
         "front_matter": m.front_matter,
         "headings": n_headings,
         "cues": cues,
         "time": span.map(|(a, b)| json!({ "start_ms": a, "end_ms": b })),
+        "page_source": m.page_source,
+        "pages": pages.map(|(a, b, n)| json!({ "first": a, "last": b, "count": n })),
+        "warnings": m.warnings,
     });
     Ok(Output {
         text,
@@ -279,23 +344,36 @@ fn txt_outline(
             } else {
                 format!("{prefix}.{}", k + 1)
             };
-            let (first, last) = match item.loc {
-                Loc::Section { first, last, .. } => (first, last),
-                _ => (0, 0),
-            };
-            let lines = if first == last {
-                format!("第 {first} 行")
-            } else {
-                format!("第 {first}–{last} 行")
+            let (place, mut v) = match &item.loc {
+                Loc::Section { first, last, .. } => (
+                    Some(if first == last {
+                        format!("第 {first} 行")
+                    } else {
+                        format!("第 {first}–{last} 行")
+                    }),
+                    json!({ "first": first, "last": last }),
+                ),
+                Loc::Epub {
+                    spine, file, page, ..
+                } => (
+                    page.as_ref().map(|p| format!("第 {p} 页")),
+                    json!({ "spine": spine, "file": file, "page": page }),
+                ),
+                _ => (None, json!({})),
             };
             text.push_str(&format!(
-                "\n{}- {number} {}（{lines}）",
+                "\n{}- {number} {}{}",
                 "  ".repeat(indent),
-                item.title
+                item.title,
+                place.map(|p| format!("（{p}）")).unwrap_or_default()
             ));
             *total += 1;
             let children = walk(&item.children, depth, &number, indent + 1, text, total);
-            out.push(json!({ "number": number, "title": item.title, "level": item.level, "first": first, "last": last, "children": children }));
+            v["number"] = json!(number);
+            v["title"] = json!(item.title);
+            v["level"] = json!(item.level);
+            v["children"] = json!(children);
+            out.push(v);
         }
         out
     }
@@ -308,6 +386,9 @@ fn txt_outline(
                 "这份 Markdown 没有标题，所以没有目录。读用 txt_read 的 lines。".to_string()
             }
             Format::Subtitles => "字幕没有目录。读用 txt_read 的 cues 或 time。".to_string(),
+            Format::Epub => {
+                "这本 EPUB 没有目录。读用 txt_read（不给范围从头读，或按 pages）。".to_string()
+            }
             _ => format!(
                 "{}没有目录。读用 txt_read 的 lines（一共 {} 行）。",
                 doc.format.label(),
@@ -316,7 +397,12 @@ fn txt_outline(
         }
     } else {
         format!(
-            "目录（{total} 个标题）：{body}\n\n读某一节：txt_read 的 section 写目录序号（如 \"1.1\"）或标题。"
+            "目录（{total} {}）：{body}\n\n读某一节：txt_read 的 section 写目录序号（如 \"1.1\"）或标题。",
+            if doc.format == Format::Epub {
+                "项"
+            } else {
+                "个标题"
+            }
         )
     };
     Ok(Output {
@@ -343,10 +429,19 @@ fn txt_read(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
     if let Some(enc) = &doc.meta.encoding {
         head.push(enc.label());
     }
-    head.push(match doc.format {
-        Format::Subtitles => format!("一共 {} 条", doc.units.len()),
-        _ => format!("一共 {} 行", doc.meta.lines),
-    });
+    match doc.format {
+        Format::Subtitles => head.push(format!("一共 {} 条", doc.units.len())),
+        Format::Epub => {
+            if let Some(t) = &doc.meta.title {
+                head.push(format!("《{t}》"));
+            }
+            head.push(match page_range(&doc) {
+                Some((a, b, _)) => format!("纸书页码 {a}–{b}"),
+                None => "没有纸书页码".to_string(),
+            });
+        }
+        _ => head.push(format!("一共 {} 行", doc.meta.lines)),
+    }
     let mut text = format!(
         "〔{}〕\n{DATA_NOTE}\n<file-text>\n{}\n</file-text>",
         head.join(" · "),
