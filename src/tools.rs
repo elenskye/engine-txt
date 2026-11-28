@@ -11,7 +11,9 @@ use engine_core::find::{Match, Query};
 use engine_core::tool::ToolSpec;
 use serde_json::{Value, json};
 
-use crate::{Document, Error, Format, Loc, Options, OutlineItem, Span, UnitKind, timestamp};
+use crate::{
+    Document, Error, Format, LinkKind, Loc, Options, OutlineItem, Span, UnitKind, timestamp,
+};
 
 const MANIFEST: &[&str] = &[
     include_str!("../tools/txt_info.json"),
@@ -190,6 +192,28 @@ fn cue_span(doc: &Document) -> Option<(u64, u64)> {
     })
 }
 
+/// Markdown 里各种链接的个数。
+#[derive(Default)]
+struct LinkCounts {
+    wiki: usize,
+    embed: usize,
+    link: usize,
+    image: usize,
+}
+
+fn link_counts(doc: &Document) -> LinkCounts {
+    let mut c = LinkCounts::default();
+    for l in doc.units.iter().flat_map(|u| &u.links) {
+        match l.kind {
+            LinkKind::Wiki => c.wiki += 1,
+            LinkKind::Embed => c.embed += 1,
+            LinkKind::Image => c.image += 1,
+            _ => c.link += 1,
+        }
+    }
+    c
+}
+
 fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Output, ToolError> {
     let doc = load(args, ctx)?;
     let m = &doc.meta;
@@ -251,6 +275,7 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
         );
     }
     let n_headings = headings(&doc.outline);
+    let links = link_counts(&doc);
     if doc.format == Format::Markdown {
         text += &format!(
             "\n标题：{n_headings} 个{}",
@@ -260,6 +285,23 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
                 ""
             }
         );
+        if !m.tags.is_empty() {
+            let tags: Vec<String> = m.tags.iter().map(|t| format!("#{t}")).collect();
+            text += &format!("\n标签：{}", tags.join(" "));
+        }
+        let named: Vec<String> = [
+            ("柚子链接", links.wiki),
+            ("嵌入", links.embed),
+            ("链接", links.link),
+            ("图片", links.image),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{k} {n} 个"))
+        .collect();
+        if !named.is_empty() {
+            text += &format!("\n链接：{}", named.join("、"));
+        }
     }
     let span = cue_span(&doc);
     if doc.format == Format::Subtitles {
@@ -310,6 +352,13 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
         "page_source": m.page_source,
         "pages": pages.map(|(a, b, n)| json!({ "first": a, "last": b, "count": n })),
         "warnings": m.warnings,
+        "tags": m.tags,
+        "links": {
+            "wiki": links.wiki,
+            "embed": links.embed,
+            "link": links.link,
+            "image": links.image,
+        },
     });
     Ok(Output {
         text,

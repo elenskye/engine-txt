@@ -302,20 +302,26 @@ fn markdown_sections_match_pomelo() {
     ] {
         files.push((p.into(), std::fs::read_to_string(p).unwrap()));
     }
-    // 设了 ENGINE_TXT_LOCAL 就加上 local/md/ 的公开文档（来源见 local/SOURCES.md）
+    // 设了 ENGINE_TXT_LOCAL 就加上 local/md/ 下的全部：公开文档（来源见 local/SOURCES.md）和见字如面的笔记（v0.3）
     if let Some(dir) =
         std::env::var_os("ENGINE_TXT_LOCAL").map(|d| std::path::PathBuf::from(d).join("md"))
     {
-        let mut md: Vec<_> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "md") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut md = vec![];
+        walk(&dir, &mut md);
         md.sort();
         for p in md {
             files.push((
-                format!("local/md/{}", p.file_name().unwrap().to_string_lossy()),
+                format!("local/md/{}", p.strip_prefix(&dir).unwrap().display()),
                 std::fs::read_to_string(&p).unwrap(),
             ));
         }

@@ -20,6 +20,7 @@ mod find;
 mod loc;
 mod markdown;
 mod markup;
+mod pomelo;
 mod read;
 mod read_epub;
 mod rtf;
@@ -52,6 +53,13 @@ pub use types::{
     FrontMatter, HtmlHints, Link, LinkKind, Meta, Newline, NoteRef, Options, OutlineItem,
     PageBreak, PageSource, Unit, UnitKind,
 };
+
+/// 一个 Markdown 单元去掉行内标记后、find 比的字（对照测试用，不是公共接口）。
+#[cfg(feature = "samples")]
+#[doc(hidden)]
+pub fn markdown_plain(raw: &str) -> String {
+    markdown::Plain::new(raw).text
+}
 
 /// 引擎版本，和 `Cargo.toml` 一致。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

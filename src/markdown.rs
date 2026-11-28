@@ -3,6 +3,9 @@
 //! 用 pulldown-cmark 带原文偏移的迭代器，只看最外层的块：标题、段落、代码块、表格、引用、HTML 块、脚注各一个单元，
 //! 列表拆成每个最外层的项。单元的文字是原文里那一段（Markdown 原样，只统一了换行）。
 //! front matter（`---` YAML 或 `+++` TOML）不进单元，放 `meta.front_matter`。
+//!
+//! Pomelo 见字如面的写法（v0.3 Phase 5，`src/pomelo.rs`）：`#标签` 进 `meta.tags`；柚子链接、嵌入、Markdown 链接、图片进
+//! 单元的 `links`；`> [!NOTE]` 这类引用是提示框单元；标题和 find 比的字去掉 Bear 的记号，柚子链接换成显示的字。
 
 use std::ops::Range;
 
@@ -10,9 +13,18 @@ use pulldown_cmark::{Event, Options as MdOptions, Parser, Tag, TagEnd};
 
 use crate::text::line_count;
 use crate::{
-    Document, Error, Field, Format, FrontMatter, Loc, Meta, Options, OutlineItem, Unit, UnitKind,
-    encoding,
+    Document, Error, Field, Format, FrontMatter, Link, LinkKind, Loc, Meta, Options, OutlineItem,
+    Unit, UnitKind, encoding, pomelo,
 };
+
+/// pulldown-cmark 的选项（读单元、取 find 比的字都用它）。front matter 不交给它认：它把文档中间两条 `---` 之间的
+/// 也当成 front matter，见 [`front_matter_range`]。
+const MD: MdOptions = MdOptions::ENABLE_TABLES
+    .union(MdOptions::ENABLE_STRIKETHROUGH)
+    .union(MdOptions::ENABLE_TASKLISTS)
+    .union(MdOptions::ENABLE_FOOTNOTES)
+    .union(MdOptions::ENABLE_HEADING_ATTRIBUTES)
+    .union(MdOptions::ENABLE_MATH);
 
 pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
     opts.cancel.check()?;
@@ -44,6 +56,7 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
         front_matter: parsed.front_matter,
         bytes: bytes.len() as u64,
         lines: line_count(&d.text),
+        tags: parsed.tags,
         ..Meta::default()
     };
     Ok(Document {
@@ -56,8 +69,11 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
 
 struct Parsed {
     units: Vec<Unit>,
+    /// 每个单元在原文里的区间（和 `units` 一一对应）。
+    ranges: Vec<Range<usize>>,
     headings: Vec<Heading>,
     front_matter: Option<FrontMatter>,
+    tags: Vec<String>,
 }
 
 struct Heading {
@@ -93,18 +109,13 @@ impl Lines {
 }
 
 fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
-    let md = MdOptions::ENABLE_TABLES
-        | MdOptions::ENABLE_STRIKETHROUGH
-        | MdOptions::ENABLE_TASKLISTS
-        | MdOptions::ENABLE_FOOTNOTES
-        | MdOptions::ENABLE_HEADING_ATTRIBUTES
-        | MdOptions::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | MdOptions::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     let lines = Lines::new(text);
     let mut out = Parsed {
         units: vec![],
+        ranges: vec![],
         headings: vec![],
         front_matter: None,
+        tags: vec![],
     };
     // 当前的标题路径（层级、标题）和本节已经有几段
     let mut path: Vec<(u8, String)> = vec![];
@@ -113,39 +124,67 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
     let mut depth = 0usize;
     // 最外层是列表时，列表项在深度 1
     let mut in_list = false;
-    // 正在收的标题：层级、原文区间、标题文字
-    // 正在收的标题：层级、原文区间、标题文字、`{#id}` 写的锚点
-    let mut heading: Option<(u8, Range<usize>, String, Option<String>)> = None;
-    let mut front: Option<Range<usize>> = None;
-    for (n, (event, range)) in Parser::new_ext(text, md).into_offset_iter().enumerate() {
+    // 正在收的标题：层级、原文区间、`{#id}` 写的锚点
+    let mut heading: Option<(u8, Range<usize>, Option<String>)> = None;
+    // front matter 只认文件开头的那一块；涂成空行再交给 pulldown-cmark，位置不变
+    let front_range = front_matter_range(text);
+    let masked_front;
+    let source = match &front_range {
+        Some(r) => {
+            out.front_matter = Some(front_matter(text, &lines, r));
+            masked_front = pomelo::mask(text, std::slice::from_ref(r));
+            masked_front.as_str()
+        }
+        None => text,
+    };
+    // 代码（行内代码、代码块）在原文里的区间：里面的 `#`、`[[` 不算
+    let mut code: Vec<Range<usize>> = vec![];
+    // 没关上的 Markdown 链接、图片（种类、区间、指向、显示的字）和收完的
+    let mut open: Vec<(LinkKind, Range<usize>, String, String)> = vec![];
+    let mut md_links: Vec<(LinkKind, Range<usize>, String, String)> = vec![];
+    for (n, (event, range)) in Parser::new_ext(source, MD).into_offset_iter().enumerate() {
         if n % 4096 == 0 {
             opts.cancel.check()?;
         }
         match event {
             Event::Start(tag) => {
+                match &tag {
+                    Tag::CodeBlock(_) => code.push(range.clone()),
+                    Tag::Link { dest_url, .. } => open.push((
+                        LinkKind::Link,
+                        range.clone(),
+                        dest_url.to_string(),
+                        String::new(),
+                    )),
+                    Tag::Image { dest_url, .. } => open.push((
+                        LinkKind::Image,
+                        range.clone(),
+                        dest_url.to_string(),
+                        String::new(),
+                    )),
+                    _ => {}
+                }
                 if depth == 0 {
                     match &tag {
                         Tag::Heading { level, id, .. } => {
                             heading = Some((
                                 *level as u8,
                                 range.clone(),
-                                String::new(),
                                 id.as_ref().map(|i| i.to_string()),
                             ))
                         }
-                        Tag::MetadataBlock(_) => front = Some(range.clone()),
                         Tag::List(_) => in_list = true,
                         _ => {
                             if let Some(kind) = block_kind(&tag) {
                                 paragraph += 1;
-                                push(&mut out.units, text, &lines, &range, kind, &path, paragraph);
+                                push(&mut out, text, &lines, &range, kind, &path, paragraph);
                             }
                         }
                     }
                 } else if depth == 1 && in_list && matches!(tag, Tag::Item) {
                     paragraph += 1;
                     push(
-                        &mut out.units,
+                        &mut out,
                         text,
                         &lines,
                         &range,
@@ -158,14 +197,19 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
             }
             Event::End(end) => {
                 depth -= 1;
+                if matches!(end, TagEnd::Link | TagEnd::Image)
+                    && let Some(link) = open.pop()
+                {
+                    md_links.push(link);
+                }
                 if depth == 0 {
                     match end {
                         TagEnd::Heading(_) => {
-                            if let Some((level, r, title, id)) = heading.take() {
+                            if let Some((level, r, id)) = heading.take() {
                                 while path.last().is_some_and(|(l, _)| *l >= level) {
                                     path.pop();
                                 }
-                                path.push((level, title.trim().to_string()));
+                                path.push((level, heading_title(slice(text, &r))));
                                 paragraph = 0;
                                 let titles: Vec<String> =
                                     path.iter().map(|(_, t)| t.clone()).collect();
@@ -186,6 +230,7 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
                                     unit.ids.push(crate::Anchor { id, at: 0 });
                                 }
                                 out.units.push(unit);
+                                out.ranges.push(r);
                                 out.headings.push(Heading {
                                     title: path.last().unwrap().1.clone(),
                                     level,
@@ -193,30 +238,73 @@ fn parse(text: &str, opts: &Options) -> Result<Parsed, Error> {
                                 });
                             }
                         }
-                        TagEnd::MetadataBlock(_) => {
-                            if let Some(r) = front.take() {
-                                out.front_matter = Some(front_matter(text, &lines, &r));
-                            }
-                        }
                         TagEnd::List(_) => in_list = false,
                         _ => {}
                     }
                 }
             }
-            Event::Text(t) | Event::Code(t) => {
-                if let Some((_, _, title, _)) = heading.as_mut() {
-                    title.push_str(&t);
+            Event::Text(t) | Event::InlineMath(t) | Event::DisplayMath(t) => {
+                for l in &mut open {
+                    l.3.push_str(&t);
                 }
             }
-            Event::SoftBreak | Event::HardBreak => {
-                if let Some((_, _, title, _)) = heading.as_mut() {
-                    title.push(' ');
+            Event::Code(t) => {
+                code.push(range.clone());
+                for l in &mut open {
+                    l.3.push_str(&t);
                 }
             }
             _ => {}
         }
     }
+    // 标签和柚子链接照 Pomelo 认，代码和 front matter 里的不算
+    code.extend(front_range);
+    let masked = pomelo::mask(text, &code);
+    out.tags = pomelo::tags(&masked);
+    let wikis = pomelo::wikis(text, &masked);
+    let mut links: Vec<Link> = wikis
+        .iter()
+        .map(|w| Link {
+            at: w.range.start,
+            kind: if w.embed {
+                LinkKind::Embed
+            } else {
+                LinkKind::Wiki
+            },
+            target: w.target.clone(),
+            text: w.shown(),
+        })
+        .collect();
+    // 和柚子链接重叠的 Markdown 链接（`[[x]](y)`）算柚子链接，Bear 也这样画
+    links.extend(
+        md_links
+            .into_iter()
+            .filter(|(_, r, _, _)| {
+                !wikis
+                    .iter()
+                    .any(|w| r.start < w.range.end && w.range.start < r.end)
+            })
+            .map(|(kind, r, target, text)| Link {
+                at: r.start,
+                kind,
+                target,
+                text,
+            }),
+    );
+    links.sort_by_key(|l| l.at);
+    for mut link in links {
+        let i = out.ranges.partition_point(|r| r.start <= link.at);
+        if i > 0 && link.at < out.ranges[i - 1].end {
+            link.at -= out.ranges[i - 1].start;
+            out.units[i - 1].links.push(link);
+        }
+    }
     Ok(out)
+}
+
+/// 标题的字：去掉行内标记和 Bear 的记号（和 find 比的字一样），换行换成空格。
+fn heading_title(raw: &str) -> String {
+    Plain::new(raw).text.replace('\n', " ").trim().to_string()
 }
 
 fn block_kind(tag: &Tag) -> Option<UnitKind> {
@@ -235,7 +323,7 @@ fn slice<'a>(text: &'a str, r: &Range<usize>) -> &'a str {
 }
 
 fn push(
-    units: &mut Vec<Unit>,
+    out: &mut Parsed,
     text: &str,
     lines: &Lines,
     r: &Range<usize>,
@@ -247,6 +335,11 @@ fn push(
     if body.trim().is_empty() {
         return;
     }
+    // `> [!NOTE]` 这类引用是提示框
+    let kind = match (kind, pomelo::callout(body.lines().next().unwrap_or(""))) {
+        (UnitKind::Quote, Some((callout, _))) => UnitKind::Callout { callout },
+        (kind, _) => kind,
+    };
     let (first, last) = lines.span(text, r);
     let loc = Loc::Section {
         path: path.iter().map(|(_, t)| t.clone()).collect(),
@@ -254,7 +347,33 @@ fn push(
         first,
         last,
     };
-    units.push(Unit::new(loc, kind, body));
+    out.units.push(Unit::new(loc, kind, body));
+    out.ranges.push(r.clone());
+}
+
+/// 文件开头的 front matter 在原文里的区间（到结尾的分隔线为止，不含它后面的换行）：第一行是 `---`（YAML）或 `+++`
+/// （TOML），第二行不是空行，后面有一行 `---` / `...`（YAML）或 `+++` 关上。别的地方的 `---` 是分隔线。
+fn front_matter_range(text: &str) -> Option<Range<usize>> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    let fence = match first.trim_end() {
+        f @ ("---" | "+++") => f,
+        _ => return None,
+    };
+    let mut at = first.len();
+    let mut second = true;
+    for line in lines {
+        let l = line.trim_end();
+        if second && l.is_empty() {
+            return None;
+        }
+        second = false;
+        if l == fence || (fence == "---" && l == "...") {
+            return Some(0..at + line.trim_end_matches('\n').len());
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// front matter：`raw` 是上下分隔线之间的原文，`fields` 是顶层单行的 `键: 值`（TOML 是 `键 = 值`）。
@@ -341,6 +460,9 @@ fn outline(headings: &[Heading]) -> Vec<OutlineItem> {
 
 /// find 用的文字：一个 Markdown 单元去掉行内标记（`**`、`` ` ``、`[文字](链接)`、标题的 `#`、列表和引用的记号）后的文字，
 /// 外加每一小段在原文里的字节区间，命中后用 [`Plain::raw`] 换回原文的位置。
+///
+/// 见字如面的写法（`src/pomelo.rs`）也去掉：`==` 和色块、`~下划线~` 的 `~`、`:pm-图标:`、折叠记号、提示框的 `[!NOTE]`；
+/// 柚子链接换成显示的字（`[[摸鱼读读/夜航西飞]]` → 夜航西飞，`[[目标|字]]` → 字）；公式留原文（不带 `$`）。
 pub(crate) struct Plain {
     pub text: String,
     /// （在 `text` 里的起点，原文的区间）
@@ -349,23 +471,28 @@ pub(crate) struct Plain {
 
 impl Plain {
     pub(crate) fn new(raw: &str) -> Self {
-        let md = MdOptions::ENABLE_TABLES
-            | MdOptions::ENABLE_STRIKETHROUGH
-            | MdOptions::ENABLE_TASKLISTS
-            | MdOptions::ENABLE_FOOTNOTES
-            | MdOptions::ENABLE_HEADING_ATTRIBUTES;
         let mut p = Plain {
             text: String::new(),
             pieces: vec![],
         };
-        let push = |p: &mut Plain, s: &str, r: Range<usize>| {
-            p.pieces.push((p.text.len(), r));
-            p.text.push_str(s);
-        };
-        for (event, r) in Parser::new_ext(raw, md).into_offset_iter() {
+        // 代码、公式的区间（里面的记号不去），第一块是不是引用（提示框的记号在它第一行）
+        let mut code = vec![];
+        let mut math = vec![];
+        let mut quote = false;
+        for (n, (event, r)) in Parser::new_ext(raw, MD).into_offset_iter().enumerate() {
             match event {
-                Event::Text(t) | Event::Code(t) | Event::Html(t) => push(&mut p, &t, r),
-                Event::SoftBreak | Event::HardBreak => push(&mut p, "\n", r),
+                Event::Start(Tag::BlockQuote(_)) if n == 0 => quote = true,
+                Event::Start(Tag::CodeBlock(_)) => code.push(r),
+                Event::Code(t) => {
+                    code.push(r.clone());
+                    p.push(&t, r);
+                }
+                Event::InlineMath(t) | Event::DisplayMath(t) => {
+                    math.push(r.clone());
+                    p.push(&t, r);
+                }
+                Event::Text(t) | Event::Html(t) => p.push(&t, r),
+                Event::SoftBreak | Event::HardBreak => p.push("\n", r),
                 // 块和格子之间留一个换行，免得两边的字连成一个词
                 Event::End(
                     TagEnd::Paragraph
@@ -375,13 +502,92 @@ impl Plain {
                     | TagEnd::TableHead
                     | TagEnd::Heading(_)
                     | TagEnd::CodeBlock,
-                ) if !p.text.ends_with('\n') && !p.text.is_empty() => {
-                    push(&mut p, "\n", r.end..r.end)
-                }
+                ) if !p.text.ends_with('\n') && !p.text.is_empty() => p.push("\n", r.end..r.end),
                 _ => {}
             }
         }
-        p
+        let edits = bear_edits(raw, &code, &math, quote);
+        p.edit(raw, &edits)
+    }
+
+    fn push(&mut self, s: &str, r: Range<usize>) {
+        self.pieces.push((self.text.len(), r));
+        self.text.push_str(s);
+    }
+
+    /// 照原文的区间改：区间里的字去掉，换成给的字（柚子链接换成显示的字，记号换成空的）。
+    /// 原样照搬的小段按字切；转义过的小段整个在区间里才去掉。
+    fn edit(self, raw: &str, edits: &[(Range<usize>, String)]) -> Plain {
+        if edits.is_empty() {
+            return self;
+        }
+        // 按起点排好，重叠的只留前一个
+        let mut list: Vec<&(Range<usize>, String)> = vec![];
+        for e in edits {
+            if list.last().is_none_or(|l| l.0.end <= e.0.start) {
+                list.push(e);
+            }
+        }
+        let covering = |pos: usize| -> Option<&Range<usize>> {
+            let i = list.partition_point(|(r, _)| r.start <= pos);
+            (i > 0 && pos < list[i - 1].0.end).then(|| &list[i - 1].0)
+        };
+        let mut out = Plain {
+            text: String::new(),
+            pieces: vec![],
+        };
+        // 下一个还没放进去的改动；起点到了就先放它换上的字
+        let mut next = 0;
+        let mut emit = |out: &mut Plain, upto: usize| {
+            while next < list.len() && list[next].0.start <= upto {
+                let (r, with) = list[next];
+                if !with.is_empty() {
+                    out.push(with, r.clone());
+                }
+                next += 1;
+            }
+            list.get(next).map(|(r, _)| r.start)
+        };
+        for (k, (start, r)) in self.pieces.iter().enumerate() {
+            let end = self.pieces.get(k + 1).map_or(self.text.len(), |(s, _)| *s);
+            let s = &self.text[*start..end];
+            let anchor = raw
+                .get(r.clone())
+                .and_then(|src| src.find(s))
+                .filter(|_| !s.is_empty())
+                .map(|off| r.start + off);
+            match anchor {
+                Some(a) => {
+                    let end = a + s.len();
+                    let mut cur = a;
+                    while cur < end {
+                        let upcoming = emit(&mut out, cur);
+                        if let Some(e) = covering(cur) {
+                            cur = e.end.min(end);
+                            continue;
+                        }
+                        let stop = upcoming.map_or(end, |x| x.clamp(cur, end));
+                        out.push(&s[cur - a..stop - a], cur..stop);
+                        cur = stop;
+                    }
+                }
+                None => {
+                    emit(&mut out, r.start);
+                    let covered = list.iter().any(|(e, _)| {
+                        if r.is_empty() {
+                            e.start < r.start && r.start < e.end
+                        } else {
+                            e.start <= r.start && r.end <= e.end
+                        }
+                    });
+                    if !covered {
+                        out.push(s, r.clone());
+                    }
+                }
+            }
+        }
+        emit(&mut out, usize::MAX);
+        out
     }
 
     /// `text` 里的字节区间 → 原文里的字节区间（原样照搬的小段精确到字，转义过的落在那一小段的起点）。
@@ -411,6 +617,31 @@ impl Plain {
         };
         start..end.max(start).min(raw.len())
     }
+}
+
+/// 一个单元里见字如面的记号要怎么改（原文的区间，换上的字）：柚子链接换成显示的字；高亮、下划线、图标、折叠记号、
+/// 提示框的 `[!NOTE]` 去掉。代码里的都不动，公式里的记号也不去。
+fn bear_edits(
+    raw: &str,
+    code: &[Range<usize>],
+    math: &[Range<usize>],
+    quote: bool,
+) -> Vec<(Range<usize>, String)> {
+    let wikis = pomelo::wikis(raw, &pomelo::mask(raw, code));
+    let mut out: Vec<(Range<usize>, String)> =
+        wikis.iter().map(|w| (w.range.clone(), w.shown())).collect();
+    let mut hidden: Vec<Range<usize>> = code.iter().chain(math).cloned().collect();
+    hidden.extend(wikis.iter().map(|w| w.range.clone()));
+    out.extend(
+        pomelo::marks(&pomelo::mask(raw, &hidden))
+            .into_iter()
+            .map(|r| (r, String::new())),
+    );
+    if quote && let Some((_, r)) = pomelo::callout(raw.lines().next().unwrap_or("")) {
+        out.push((r, String::new()));
+    }
+    out.sort_by_key(|(r, _)| r.start);
+    out
 }
 
 #[cfg(test)]
@@ -530,6 +761,27 @@ mod tests {
     }
 
     #[test]
+    fn only_the_top_block_is_front_matter() {
+        // 中间两条分隔线之间是正文（pulldown-cmark 会当成 front matter，v0.2 丢了这些字）
+        let d = doc("# 标题\n\n- 一项\n\n---\n**中间**的一段\n\n### 小节\n\n---\n\n最后\n");
+        assert!(d.meta.front_matter.is_none());
+        let texts: Vec<_> = d.units.iter().map(|u| u.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["# 标题", "- 一项", "**中间**的一段", "### 小节", "最后"]
+        );
+        // 第二行是空行的是分隔线
+        assert!(doc("---\n\n正文\n---\n").meta.front_matter.is_none());
+        // 没关上的不算
+        assert!(doc("---\ntitle: x\n\n正文\n").meta.front_matter.is_none());
+        let fm = doc("---\ntitle: x\n...\n\n正文\n")
+            .meta
+            .front_matter
+            .unwrap();
+        assert_eq!((fm.raw.as_str(), fm.first, fm.last), ("title: x", 1, 3));
+    }
+
+    #[test]
     fn heading_anchors_go_to_ids() {
         let d = doc("# 简介 {#introduction}\n\n正文\n");
         assert_eq!(d.outline[0].title, "简介");
@@ -564,6 +816,27 @@ mod tests {
             Plain::new("| a | b |\n| - | - |\n| 1 | 2 |").text,
             "a\nb\n1\n2\n"
         );
+    }
+
+    #[test]
+    fn bear_marks_leave_the_find_text() {
+        let raw = "她写==🟢最亮的一句==，[[摸鱼读读/夜航西飞]]和`==代码==`，$a_1$ :pm-star: ~线~";
+        let p = Plain::new(raw);
+        assert_eq!(p.text, "她写最亮的一句，夜航西飞和==代码==，a_1  线\n");
+        let back = |q: &str| {
+            let at = p.text.find(q).unwrap();
+            &raw[p.raw(at..at + q.len(), raw)]
+        };
+        assert_eq!(back("最亮"), "最亮");
+        assert_eq!(back("夜航西飞"), "夜航西飞");
+        assert_eq!(back("一句，夜航"), "一句==，[[摸鱼读读/夜航");
+        assert_eq!(back("==代码=="), "==代码==");
+        assert_eq!(back("线"), "线");
+        // 提示框的记号只在第一行；别处的 `[!NOTE]` 照留
+        assert_eq!(Plain::new("> [!TIP]-\n> 提示").text, "\n提示\n");
+        assert_eq!(Plain::new("正文 [!NOTE]").text, "正文 [!NOTE]\n");
+        // 转义的不是链接
+        assert_eq!(Plain::new("\\[\\[不是\\]\\]").text, "[[不是]]\n");
     }
 
     #[test]

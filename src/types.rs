@@ -251,13 +251,13 @@ impl CalloutKind {
         })
     }
 
-    /// 给人看的名字。
+    /// 给人看的名字（照 Pomelo `bear.ts` 的 `CALLOUTS`）。
     pub fn label(self) -> &'static str {
         match self {
-            CalloutKind::Note => "注意",
+            CalloutKind::Note => "备注",
             CalloutKind::Tip => "提示",
             CalloutKind::Important => "重要",
-            CalloutKind::Warning => "警告",
+            CalloutKind::Warning => "注意",
             CalloutKind::Caution => "小心",
         }
     }

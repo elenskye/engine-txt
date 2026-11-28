@@ -26,7 +26,7 @@
 | `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
 
 - **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
-- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）和接着读的 `from`；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、目录项数、页码来源和页数（Phase 4 做了），Markdown 的 `tags`（Phase 5）。
+- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）和接着读的 `from`；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、目录项数、页码来源和页数（Phase 4），Markdown 的标签和链接数（Phase 5）。
 - **出错**（除 engine-core 的通用种类外）：
 
   | 种类 | 一句中文 | 给模型的下一步 | 重试 |
@@ -114,7 +114,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
   pub enum Span { /* Phase 4 加的 */ Resume { spine: u32, block: u32, column: u32, within: Option<Box<Span>> } }
   //   EPUB 接着读：Span::resume("4:5", Some(范围))?.from_column(814)；序列化成 {"pages": "102", "from": "4:5", "column": 814}（decisions/0008）
   pub enum UnitKind { /* 原有的 */ Callout { callout: CalloutKind } }   // JSON：{"kind":"callout","callout":"note"}
-  pub enum CalloutKind { Note, Tip, Important, Warning, Caution }      // CalloutKind::parse("NOTE")、label() →「注意」
+  pub enum CalloutKind { Note, Tip, Important, Warning, Caution }      // CalloutKind::parse("NOTE")、label() →「备注」（照 Pomelo）
   ```
 
   - `NoteRef.target` 照旧是字符串：`文件#id`（压缩包里的完整路径），没有链接时是空的。
@@ -149,13 +149,13 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 
 ### 3.2 Markdown：按块切单元（v0.2 Phase 3 定稿，`src/markdown.rs`）
 
-- `pulldown-cmark`（表格、删除线、任务列表、脚注、YAML `---` / TOML `+++` front matter），用带原文偏移的迭代器，只看最外层的块。
+- `pulldown-cmark`（表格、删除线、任务列表、脚注、标题属性、公式），用带原文偏移的迭代器，只看最外层的块。front matter 本引擎自己认（v0.3 Phase 5 改）：只认文件开头 `---` / `+++` 起、第二行不是空行、有一行关上的那一块，涂成空行再交给 pulldown-cmark——它会把文档中间两条 `---` 之间的正文也当成 front matter（`decisions/0009`）。
 - 单元：标题、段落、代码块、表格、引用、HTML 块（算段落）、脚注（算段落）各一个；列表拆成每个最外层的项（嵌套的子项跟着父项）。分隔线不算。单元的文字是**原文里那一段**（Markdown 原样，只统一换行），起止行照原文。
 - 标题路径：每个单元记着它上面各级标题（跳级的挂在最近的上一级下面）；`paragraph` 是本节里的第几段（从 1 起，代码、表格、列表项、引用都算一段），标题本身是 0。标题文字去掉行内标记（`*一*` → 一，`` `二` `` → 二）。
 - front matter 不进单元，放 `meta.front_matter`：`raw`（分隔线之间的原文）、`fields`（顶层单行的 `键: 值` / `键 = 值`，去掉引号；嵌套的、列表不列）、起止行。`title`、`author`、`date`、`lang` 填进 `meta`；没有 front matter 时书名取第一个一级标题。
 - 目录：所有标题建成树。
 - 和 Pomelo `split_text` 的对照见 `docs/compare-markdown.md`：本仓库的真实文档节边界一样；Setext、缩进代码、front matter 里的 `#`、HTML 块里的 `#` 四种写法 Pomelo 判错。
-- find 比的是去掉行内标记后的文字（`markdown::Plain`：pulldown-cmark 再解一遍单元，只留文字、行内代码和 HTML，块和格子之间留换行，每一小段记着原文的字节区间），所以 `有**粗体**和` 这种整句也能找到；交回的前后文也是去掉标记的，位置照原文换算。标题的 `{#id}`（VitePress、Hugo、pandoc 的写法）不进标题，放进单元的 `ids`。
+- find 比的是去掉行内标记后的文字（`markdown::Plain`：pulldown-cmark 再解一遍单元，只留文字、行内代码、公式和 HTML，块和格子之间留换行，每一小段记着原文的字节区间；再照原文的位置去掉见字如面的记号，§3.7），所以 `有**粗体**和` 这种整句也能找到；交回的前后文也是去掉标记的，位置照原文换算。标题的字也这样取。标题的 `{#id}`（VitePress、Hugo、pandoc 的写法）不进标题，放进单元的 `ids`。
 
 ### 3.3 EPUB：从容器到块（v0.3 Phase 2 定稿，`src/epub.rs`，`decisions/0006`、`0007`）
 
@@ -205,27 +205,26 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 
 推荐 A：`txt_info` / `txt_read` 遇到 `.html`、`.htm`、`.xhtml`（不在 EPUB 里的）直接交 `other_engine`，`hint` 写「用 web_extract」；`docs/toolkit.md` 写明 App 把这几种扩展名路由到 engine-web。EPUB 里的 XHTML 照 3.3 自己读（要 id 和分页锚点，通用取正文给不了）。
 
-### 3.7 Pomelo 的 Markdown 写法（v0.3，计划，`decisions/0006`）
+### 3.7 Pomelo 的 Markdown 写法（v0.3 Phase 5 定稿，`src/pomelo.rs`，`decisions/0006`、`0009`）
 
-站主的笔记以 Pomelo「见字如面」的写法为准（规则在 Pomelo 的 `src-tauri/src/modules/tags.rs`、`modules/links.rs`、`modules/articles/export.rs`、`src/modules/articles/bear.ts`，只读参考）：CommonMark 加 Bear 的几样，导出的 Markdown 照原样。
+站主的笔记以 Pomelo「见字如面」的写法为准：CommonMark 加 Bear 的几样，导出的 Markdown 照原样。规则照抄 Pomelo（`src-tauri/src/modules/tags.rs`、`modules/links.rs`、`src/modules/articles/bear.ts`，只读参考）；哪里是代码照 pulldown-cmark（CommonMark）。所有 Markdown 都这样读。
 
 | 写法 | 例子 | engine-txt 怎么读 |
 | --- | --- | --- |
-| 标题、第一行是一级标题 | `# 夜航西飞读后` | 照旧；书名取第一个一级标题 |
-| 正文里的标签 | `#读书`、`#读书/小说` | `meta.tags`（照 `tags.rs`：在开头或空白后、到空白或 `#` 为止，尾部 `/` 去掉，非空、不超过 50 字、不以 `/` 开头、没有 `//`；代码里的不算），去重、按出现顺序；`# 标题`（有空格）是标题不是标签 |
-| 柚子链接 | `[[摸鱼读读/夜航西飞]]`、`[[念念不忘/2026-11-02 21:14]]`、`[[文章标题]]`、`[[目标\|字]]` | `Unit.links`（`Wiki`，`target` 是 `模块名/名字` 原样、`text` 是显示的字）；find 比的字是显示的字；模块名、改名、反向链接归 Pomelo |
-| 嵌入 | 单独一段 `![[念念不忘/…]]` | `Unit.links`（`Embed`）；导出时 Pomelo 已经换成引用，读到的多半是引用 |
-| 图片和附件 | `![](夜航西飞读后/图1.png)`、`[附件](夜航西飞读后/书摘.pdf)` | `Unit.links`（`Image` / `Link`，相对路径原样） |
-| 高亮 | `==重点==`、`==🟢重点==`（🟢🔴🔵🟡🟣 五种色块） | find 比的字去掉 `==` 和色块 |
-| 下划线、删除线 | `~下划线~`、`~~删除~~` | find 比的字去掉记号（pulldown 认成删除线，字照留） |
-| 提示框 | `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]` | `UnitKind::Callout { kind }`；find 比的字去掉记号 |
-| 公式 | `$E=mc^2$`、`$$…$$` | 开 pulldown 的公式；find 比的字是公式原文 |
+| 标签 | `#读书`、`#读书/小说` | `meta.tags`：`#` 在开头或空白后、到空白或 `#` 为止，尾部 `/` 去掉，非空、不超过 50 字、不以 `/` 开头、没有 `//`；代码和 front matter 里的不算；去重、按出现顺序。`# 标题`（有空格）是标题 |
+| 柚子链接 | `[[摸鱼读读/夜航西飞]]`、`[[文章标题]]`、`[[目标\|字]]` | `Unit.links`（`Wiki`）：`target` 是目标原样（转义去掉），`text` 是显示的字（`\|` 后面的字，没有就是名字）；find 比显示的字。模块名怎么对上东西、改名、反向链接归 Pomelo |
+| 嵌入 | `![[念念不忘/2026-11-02 21:14]]` | `Unit.links`（`Embed`）；导出时 Pomelo 多半已经换成引用 |
+| 链接、图片和附件 | `[书摘](夜航西飞读后/书摘.pdf)`、`![](夜航西飞读后/图%202.png)` | `Unit.links`（`Link` / `Image`，地址原样）；光写的网址不算 |
+| 高亮 | `==重点==`、`==🟢重点==`（🟢🔴🔵🟡🟣） | find 比的字、标题去掉 `==` 和色块 |
+| 下划线、删除线 | `~下划线~`、`~~删除~~` | 去掉记号，字照留 |
+| 提示框 | `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`，可以跟 `+` / `-` | `UnitKind::Callout`（名字：备注、提示、重要、注意、小心）；find 比的字去掉 `[!NOTE]` |
+| 公式 | `$E=mc^2$`、`$$…$$` | find 比的字是公式原文（不带 `$`） |
 | 图 | ` ```mermaid ` | 代码块 |
-| 折叠记号 | 行尾 `<!-- {"fold":true} -->` | 不进标题、不进 find 比的字 |
-| 图标 | `:pm-star:` | find 比的字去掉 |
-| 转义 | `\[`、`\|` | 照 CommonMark |
+| 折叠记号、图标 | 行尾 `<!-- {"fold":true} -->`、`:pm-star:` | 不进标题、不进 find 比的字 |
 
-核对（Phase 5）：照抄 Pomelo 取标签（`tags_in`）、认链接的函数进 `tests/legacy.rs`，在见字如面样本和站主的笔记上比；v0.2 的节边界对照不变。
+- `Link.at` 是记号（`[[`、`![[`、`[`、`![`、`<`）在单元文字里的字节位置。
+- `txt_read` 交原文，记号照留；`txt_info` 列标签和各种链接的个数。
+- 核对：`tests/pomelo.rs` 照抄 Pomelo 取标签、认链接的函数比；`tests/baseline.rs` 比改之前的结果；`tests/legacy.rs` 比 Pomelo 切节。结果见 `docs/compare-markdown.md`。
 
 ## 4. 位置约定和 find
 

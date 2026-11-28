@@ -172,3 +172,131 @@ fn every_markdown_file_in_this_repo_reads() {
         }
     }
 }
+
+fn pomelo_note() -> engine_txt::Document {
+    let all = samples::generate();
+    let s = all.iter().find(|s| s.name == "pomelo-note.md").unwrap();
+    engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default()).unwrap()
+}
+
+#[test]
+fn pomelo_tags_links_and_callouts() {
+    use engine_txt::{CalloutKind, LinkKind};
+    let all = samples::generate();
+    let s = all.iter().find(|s| s.name == "pomelo-note.md").unwrap();
+    let d = pomelo_note();
+    assert_eq!(d.meta.title.as_deref(), Some("夜航西飞读后"));
+    assert_eq!(d.meta.tags, *s.expect.tags.as_ref().unwrap());
+    // 链接：种类、指向、显示的字照样本写的；位置是单元文字里记号的开头
+    let mut got = vec![];
+    for u in &d.units {
+        for l in &u.links {
+            let mark = match l.kind {
+                LinkKind::Wiki => "[[",
+                LinkKind::Embed => "![[",
+                LinkKind::Image => "![",
+                _ => "[",
+            };
+            assert!(u.text[l.at..].starts_with(mark), "{l:?}");
+            got.push((l.kind, l.target.as_str(), l.text.as_str()));
+        }
+    }
+    assert_eq!(got, *s.expect.links.as_ref().unwrap());
+    // 标题去掉 Bear 的记号和折叠记号
+    let titles: Vec<_> = d.outline[0]
+        .children
+        .iter()
+        .map(|o| o.title.as_str())
+        .collect();
+    assert_eq!(titles, ["一、重点和颜色"]);
+    assert_eq!(d.outline[0].children[0].children[0].title, "公式");
+    // 五种提示框，原文照留
+    let callouts: Vec<CalloutKind> = d
+        .units
+        .iter()
+        .filter_map(|u| match u.kind {
+            UnitKind::Callout { callout } => Some(callout),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        callouts,
+        [
+            CalloutKind::Note,
+            CalloutKind::Tip,
+            CalloutKind::Important,
+            CalloutKind::Warning,
+            CalloutKind::Caution
+        ]
+    );
+    let note = d
+        .units
+        .iter()
+        .find(|u| matches!(u.kind, UnitKind::Callout { .. }))
+        .unwrap();
+    assert_eq!(note.text, "> [!NOTE]\n> 这是注意，提到 #旅行 这个标签。");
+    assert_eq!(CalloutKind::Note.label(), "备注");
+    assert_eq!(
+        serde_json::to_value(note.kind).unwrap(),
+        serde_json::json!({ "kind": "callout", "callout": "note" })
+    );
+}
+
+#[test]
+fn pomelo_find_reads_through_the_marks() {
+    use engine_txt::{Cancel, Query};
+    let d = pomelo_note();
+    let find = |q: &str| engine_txt::find(&d, &Query::new(q), None, &Cancel::new()).unwrap();
+    // 跨高亮、色块、下划线、删除线、柚子链接的整句
+    for (q, label) in [
+        (
+            "她写非洲的天空，最亮的一句在第三章",
+            "夜航西飞读后 › 一、重点和颜色，第 1 段（第 9 行）",
+        ),
+        (
+            "没有颜色的高亮、下划线和删掉的话也照留",
+            "夜航西飞读后 › 一、重点和颜色，第 1 段（第 9 行）",
+        ),
+        (
+            "读完夜航西飞，想起那天晚上记下的话，也想起上一篇飞行与孤独",
+            "夜航西飞读后，第 2 段（第 5 行）",
+        ),
+        (
+            "这是注意，提到",
+            "夜航西飞读后 › 一、重点和颜色，第 3 段（第 14 行）",
+        ),
+        (
+            "E=mc^2",
+            "夜航西飞读后 › 一、重点和颜色 › 公式，第 1 段（第 30 行）",
+        ),
+        (
+            "x^2",
+            "夜航西飞读后 › 一、重点和颜色 › 公式，第 2 段（第 33 行）",
+        ),
+        (
+            "也照留。这一段有图标",
+            "夜航西飞读后 › 一、重点和颜色，第 1 段（第 9 行）",
+        ),
+    ] {
+        let f = find(q);
+        assert_eq!(f.total, 1, "{q}");
+        assert_eq!(f.hits[0].location.label(), label, "{q}");
+    }
+    // 记号本身找不到
+    for q in ["[!NOTE]", "pm-star", "==", "fold"] {
+        assert_eq!(find(q).total, 0, "{q}");
+    }
+    // 命中在柚子链接显示的字上，位置照原文
+    let f = find("那天晚上记下的话");
+    assert_eq!(f.hits[0].matched, "那天晚上记下的话");
+    assert!(
+        f.hits[0].before.ends_with("想起 "),
+        "{:?}",
+        f.hits[0].before
+    );
+    assert!(
+        f.hits[0].after.starts_with("，也想起"),
+        "{:?}",
+        f.hits[0].after
+    );
+}

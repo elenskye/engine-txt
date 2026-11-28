@@ -58,3 +58,11 @@ required-features = ["samples"]
 [[test]]
 name = "compare"
 required-features = ["samples"]
+
+[[test]]
+name = "baseline"
+required-features = ["samples"]
+
+[[test]]
+name = "pomelo"
+required-features = ["samples"]
