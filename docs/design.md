@@ -169,7 +169,7 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
    - `pre` 里的换行和缩进照留（Pith 合并成一个空格）；正文不是 UTF-8 时照 XML 声明或 `<meta charset>` 解。和 Pith 故意不一样的地方都在 `decisions/0007`、`docs/compare-epub.md`。
 8. 读和找（Phase 4）：`section` 按目录读（目录序号或标题路径），一节到下一个同级或上级目录项为止；`pages`（纸书页码，如 `"110-115"`、`"iv-x"`）按页码表的顺序挑，两头的单元在段内分页点截开；没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。`txt_read` 的位置标记写「〔第二章，第 14 段，第 110 页〕」；接着读的 `next` 用书脊项 + 块，写法在 Phase 4 定。
 
-核对（Phase 3）：Pith 现有的三份夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）、两本真书（Pith 本机 `local/wealth-of-nations/` 的企鹅英文版和杨敬年中译本）、站主给的书，块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源**逐字一致**。做法：`local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。不一致的写进 `docs/compare-epub.md`；是 Pith 的错的，引擎不跟着错，接 Pith 那一版交站主定。
+核对（Phase 3）：Pith 现有的三份夹具（`fixture.rs` 现拼的英文 EPUB 3 / EPUB 2、中文 EPUB 2）、两本真书（Pith 本机 `local/wealth-of-nations/` 的企鹅英文版和杨敬年中译本）、站主给的书，块的文字、id、分页点、注释引用、HTML 线索、目录、页码表、页码来源**逐字一致**。做法：`local/compare/`（不进 Git）建一个小程序，按路径依赖本机 Pith 的 concept-engine（只读，不改 Pith），把旧实现的结果存成 JSON；engine-txt 的测试读这些 JSON 比对，文件不在就跳过。不一致的写进 `docs/compare-epub.md`；是 Pith 的错的，引擎不跟着错，接 Pith 那一版交站主定。**结果**（2026-11-28，`tests/compare.rs`）：三份夹具和九本书逐块一致，只有标识取法故意不一样，见 `docs/compare-epub.md`。
 
 ### 3.4 字幕（v0.2 Phase 3 定稿，`src/subtitles.rs`）
 

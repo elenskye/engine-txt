@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-28 · v0.3.0 Phase 1、2 完成 · 本机 Claude Code（站主让 1、2 两期一起做，不经 Codex）
+更新：2026-11-28 · v0.3.0 Phase 1–3 完成 · 本机 Claude Code（站主让 3、4 两期一起做，不经 Codex）
 
 > 准则更新（2026-11-28）：「五」加了「花钱的规矩」（一次超过 $0.5 或算不出、这个服务 24 小时合计超过 $5 才问站主，按服务分开，引擎算、引擎记共用账本，总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`：开工、每轮 commit 之后、发版打 tag 之后三档，中间产物放 `local/runs/v<版本>/`、`local/tmp/`，`0013`）；「三」加了「引擎带的大文件」（App 用 `cp -c` 放一份 APFS 克隆，`0012`）。共用的代码是 engine-core v0.4.0 的 `spend` 和 `engine-clean`。本引擎：钉 engine-core v0.4.1（git tag，已推），加了 `scripts/clean.sh` 和开工钩子，`./scripts/check.sh` 通过（2026-11-28，在总仓库的会话里做的）。本引擎没有付费调用、没有大文件。11-27 的「改用到的引擎」（「二」末尾，`0009`）照旧。
 
@@ -8,7 +8,14 @@
 
 ## 现在在哪
 
-v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1（类型与样本）、Phase 2（EPUB 读取）做完、提交了，**停在这里等站主说「进入下一期」开 Phase 3（和 Pith 逐字对照）**。没打 tag（v0.3.0 在 Phase 6 收尾时发）。
+v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1–3 做完、提交了，接着做 Phase 4（站主让 3、4 两期一起做）。没打 tag（v0.3.0 在 Phase 6 收尾时发）。
+
+### Phase 3：和 Pith 逐字对照
+
+- `local/compare/`（不进 Git）：按路径依赖 Pith 本机 `crates/concept-engine` 的小程序（只读，Pith 的 `git status` 是干净的），把 Pith 读三份夹具和 `local/epub/` 九本书的 `Book` 存成 JSON（`local/compare/out/`）。
+- `tests/compare.rs`：读 JSON 逐块比元数据、页码来源、提示、每块的文字 / id / 分页点 / 注释引用 / HTML 线索（按字换成字节）、目录项的标题 / 层级 / 指到哪一块。故意不一样的归到 `KNOWN` 的种类，别的都算错。
+- **结果：三份夹具（Pith 拼的和本引擎照搬的样本）和九本书逐块一致**，只有四本书的 `identifier` 取的不是 Pith 列表的第一个（本引擎取 `unique-identifier` 指的那个，故意的）。`pre`、拆分前文件名、大小写、非 UTF-8 这些故意的差别在真书里一处也没碰到。写进 `docs/compare-epub.md`。
+- Phase 2 看到的「id 落在没有字的块上」定了：不改（Pith `text.rs` 照这个认注释，改了接入时对不上）。
 
 ### Phase 1：类型与样本（commit `d0e481b`）
 
@@ -39,6 +46,8 @@ v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1（�
 
 ## 测试
 
+- Phase 3：`cd local/compare && cargo run --release -- "$PWD/.."`，再 `ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test compare -- --nocapture`：**2 个通过**（夹具 6 组、九本书一共 25134 块、3530 个 id、566 个分页点、1994 个注释引用、768 个目录项逐一对上）。
+
 - `./scripts/check.sh`：**通过**（fmt、`cargo test`、clippy `-D warnings`，带不带 `samples` 两组）。
 - `cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples`：**通过**。
 - `tests/epub.rs` 18 个：容器结构；每份样本读出或报对的错；EPUB 3 和 EPUB 2 拆分版读出一样的单元、分页点、目录；英文三章 11 / 5 / 8 段、页码从 101 起不重不漏；段内分页点前后命中的页码不同；中文的章名（粗体 `<p>`）、旁注、注释引用都指得到；ncx pageList、封面只有图、`linear="no"`、找不到的文件进提示；锚点页码（`filepos`、`pagebreak` 不算）、各种块的种类、`pre`、表格、两种 noteref、指数上标；`drm`、`damaged`、没有 mimetype 照读；压缩炸弹报 `too_large`；取消；Apple Books 文件夹和压缩包读出一样；find 精确到段内的页。
@@ -47,7 +56,6 @@ v0.3.0（EPUB + Pomelo 的 Markdown 写法，`decisions/0006`）的 Phase 1（�
 ## 未完成与已知问题
 
 - EPUB 的 `txt_read` 接着读（`next`）、`section` 按目录读、`pages` 按页读、四份工具清单的 EPUB 说明：**Phase 4**。现在 `tests/read.rs` 和 `real_files` 的「顺着 next 读到底」先跳过了 EPUB；`txt_info` 还不显示页码来源。
-- 和 Pith 逐字对照：**Phase 3**。
 - Pomelo 的标签、链接、提示框、find 去掉记号：**Phase 5**（类型和样本已经有了，`meta.tags`、`links` 现在还是空的）。
 - 《美丽新世界》的作者读出来是「奥尔德斯&#183;赫胥黎」：书的 OPF 转义了两次，Pith 也一样，没改。
 - 企鹅版目录最外层是整本书「The Wealth of Nations Books I-III」，所以章的路径很长（「The Wealth of Nations Books I-III › The Wealth of Nations › Book One › CHAPTER I」）。照实交出；Phase 4 定 `section` 写法时可以只写后几级（同 Markdown）。

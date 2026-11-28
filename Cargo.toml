@@ -54,3 +54,7 @@ required-features = ["samples"]
 [[test]]
 name = "epub"
 required-features = ["samples"]
+
+[[test]]
+name = "compare"
+required-features = ["samples"]
