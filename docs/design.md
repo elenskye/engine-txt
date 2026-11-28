@@ -1,6 +1,6 @@
 # engine-txt 设计稿
 
-> v0.1.0 计划。依据站主 2026-11-26、27 定的事（`decisions/0001`）和引擎开发准则（`CLAUDE.md`「一」）。工具清单、调用、命令行、find 的类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。下面的接口是草案，v0.2.0、v0.3.0 的 Phase 里定稿，公共接口的变化由本机 Claude 审。
+> v0.1.0 起草，v0.2.0、v0.3.0 定稿（各节标了哪一期）。依据站主定的事（`decisions/0001`、`0006`）和引擎开发准则（`CLAUDE.md`「一」）。工具清单、调用、命令行、find 的类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。§0 是动工前三家各自的读法，接入时对照用。
 
 ## 0. 现状
 
@@ -14,29 +14,12 @@
 
 结论：EPUB 以 **Pith concept-engine 的 `epub` + `markup`** 为底（真书上跑过，容错读法是踩过坑的）；编码识别取 Pith 的顺序，再补上没声明编码时的猜测（Big5、GBK 都能认）；Markdown 的切节规则先对齐 Pomelo 的 `split_text`（代码块外的标题），再换成正经的解析器。字幕、RTF 三家都没有，新写。
 
-## 1. 工具清单（v0.2 Phase 5 定稿，清单在 `tools/*.json`，接线见 `docs/toolkit.md`；下表是当初的草案，以清单为准）
+## 1. 工具清单（v0.2 Phase 5 定稿，v0.3 补了 EPUB 和见字如面）
 
-全是本机、只读：`cost: local`、`confirm: never`、`effects: { network: false, writes: none }`。照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。
-
-| 工具 | 版本 | 参数 | 结果 | 主要出错 |
-| --- | --- | --- | --- | --- |
-| `txt_info` | v0.2 | `file`，可选 `encoding`（强制按某编码读） | 格式、编码和把握（`utf-8` / `gbk 猜的`）、大小、行数、段数、字数；Markdown 的 front matter；EPUB（v0.3）的书名、作者、语言、出版者、页码从哪来 | `not_text`、`unknown_encoding`、`other_engine`、`drm`、`damaged` |
-| `txt_outline` | v0.2（Markdown）、v0.3（EPUB） | `file`、可选 `depth` | 目录树：每项标题、层级、位置（Markdown 起止行；EPUB 书脊项和段号、起始页码）；txt 和字幕没有目录，交一句说明 | 同上 |
-| `txt_read` | v0.2 | `file`；范围四选一：`lines`（`"10-200"`，可加 `column` 从第一行的第几个字起）、`section`（标题路径或目录序号）、`cues`（`"1-50"`）、`time`（`"00:10:00-00:20:00"`）；`max_chars`（默认 20000，上限 100000）；`encoding` | Markdown 文字，带位置标记（「第 12–30 行」「## 第一章 › 一」「〔第 110 页〕」「#12 00:12:03,400 → 00:12:06,100」）；太长就截在段边上，`next` 给接着读的参数 | 同上 + `bad_range` |
-| `txt_find` | v0.2（txt、Markdown、字幕、RTF）、v0.3（EPUB） | `file`、`query`；范围：`lines`、`section`、`chapters`、`cues`；`max_hits`（默认 20）、`context`（默认 40）；`encoding` | engine-core 的 `Found<Loc>`；`text` 里每处写成「第 120 行」「第一章 › 一，第 3 段」「第二章，第 14 段，第 110 页」「#12 00:12:03」 | 同上 |
+四个工具 `txt_info`、`txt_outline`、`txt_read`、`txt_find`，清单在 `tools/*.json`（照 engine-core §1 的字段，一个工具一份），参数、结果、出错和接线见 `docs/toolkit.md`。全是本机、只读：`cost: local`、`confirm: never`、`effects: { network: false, writes: none }`。
 
 - **说明**里写清：读 PDF、Word、Excel、PPT、网页要用别的引擎的工具（`pdf_read`、`word_read`、`web_extract`……）；EPUB 只读没加密的。
-- v0.3.0：`txt_read`、`txt_find` 加 `pages`（EPUB 的纸书页码）和接着读的 `from`；`section` 也认 EPUB 的目录；`txt_info` 加 EPUB 的书名、作者、出版者、目录项数、页码来源和页数（Phase 4），Markdown 的标签和链接数（Phase 5）。
-- **出错**（除 engine-core 的通用种类外）：
-
-  | 种类 | 一句中文 | 给模型的下一步 | 重试 |
-  | --- | --- | --- | --- |
-  | `not_text` | 这不是文字文件。 | 换一个文件，或用对应格式的工具 | 否 |
-  | `unknown_encoding` | 认不出这份文件的编码。 | 用 `encoding` 参数指定，如 `gbk`、`big5` | 是 |
-  | `other_engine` | 这是 HTML / PDF / Word…… 文件。 | 用 `web_extract` / `pdf_read` / `word_read` | 否 |
-  | `drm` | 这本 EPUB 有版权保护，读不了。 | 告诉用户换没加密的版本 | 否 |
-  | `damaged` | 文件坏了，打不开。 | 告诉用户 | 否 |
-  | `bad_range` | 没有这一段（行号、章节、时间超出）。 | 先用 `txt_outline` 或 `txt_info` 看范围 | 是 |
+- 出错除 engine-core 的通用种类外有 `not_text`、`unknown_encoding`、`other_engine`、`drm`、`damaged`、`bad_range`（`Error::kind`、`hint`、`retry` 直接映射成 engine-core 的 `ToolError`）。
 
 ## 2. Rust 接口（v0.2 Phase 1 定稿）
 
@@ -167,7 +150,7 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 4. 页码表，按这个顺序取：EPUB 3 `page-list` → ncx 的 `pageList` → EPUB 2 `page-map.xml` → 正文里的分页锚点（`id="page_12"` 这类）；`meta.page_source` 记从哪来。拆分过的文件名（calibre 的 `*_split_NNN`）照 Pith 的办法对上；对不上的进 `meta.warnings`。
 5. 每份正文 → 块 → 单元：文字（空白合并，照 Pith 的 `Builder`）、`ids`、段内分页点（`breaks`）、注释引用（`noterefs`：上标的「［1］」不进正文，记下位置、标记和指向），位置从 Pith 的「按字」换成本引擎的「按字节」。`Unit.html` 带上 Pith `Block` 的 `tag`、`ancestors`、`semantics`、`emphatic`，Pith 接入时照旧判断角色。单元种类：`h1`–`h6` 是标题，`li` 列表项，`blockquote` 引用，`pre` 代码，表格的格子按 Pith 的读法，别的是段落。
 6. 位置 `Loc::Epub { spine, file, chapter, paragraph, page }`：`spine` 是书脊第几项（从 1 起，`linear="no"` 的不算）；`chapter` 是这一块之前最近的目录项，带上级的路径（「第一部 › 一」，写法同 Markdown 的标题路径；目录之前是空的，`label()` 换成文件名）；`paragraph` 是这一章里第几块（标题、没有字的块是 0）；`page` 是这一块开头所在的纸书页码，命中后 `Unit::locate` 按段内分页点精确到命中处。块和单元一一对应，没有字的块（只剩分页点的 `#page`、只带 id 的）也留着（`decisions/0007`）。目录项的位置取它指到的那一块，是没有字的锚点块时取同一份正文里后面第一块有字的。
-7. 版权保护：`META-INF/encryption.xml` 里加密了正文、目录、OPF → `drm`；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读；加密了别的（图片）照读，进 `warnings`。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。解压：一个文件最多 `ENTRY_MAX`（64 MB），总量不超过 `Options::max_bytes`，超了 `too_large`；每份正文前查取消。
+7. 版权保护：`META-INF/encryption.xml` 里加密了正文、目录、OPF → `drm`（地址照百分号编码解开、不分大小写对文件名）；正文本身像密文（去掉 BOM 和空白后不是 `<` 起头，开头 1 KB 有 NUL 或不是 UTF-8）也 `drm`，认 Kobo 这类不写 `encryption.xml` 的；只混淆了字体（IDPF `http://www.idpf.org/2008/embedding`、Adobe `http://ns.adobe.com/pdf/enc#RC`）不算，照常读；加密了别的（图片）照读，进 `warnings`。生成样本照 Adobe ADEPT、Readium LCP、Apple FairPlay、Kobo 在 `META-INF/` 留下的样子拼（Phase 6），另有只加密图片、Apple 的杂项文件加混淆字体两份对照。不是压缩包、没有 container、OPF 读不到、书脊是空的 → `damaged`。解压：一个文件最多 `ENTRY_MAX`（64 MB），总量不超过 `Options::max_bytes`，超了 `too_large`；每份正文前查取消。
    - Apple Books 把导入的书存成文件夹（名字照旧以 `.epub` 结尾）：`open` 一个有 `META-INF/container.xml` 的文件夹按 EPUB 读，不跟随符号链接；`meta.bytes` 是读了多少字节。
    - `pre` 里的换行和缩进照留（Pith 合并成一个空格）；正文不是 UTF-8 时照 XML 声明或 `<meta charset>` 解。和 Pith 故意不一样的地方都在 `decisions/0007`、`docs/compare-epub.md`。
 8. 读和找（Phase 4 定稿，`src/read_epub.rs`，`decisions/0008`）：
@@ -196,14 +179,9 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 - 非 macOS：`unsupported`（「RTF 只在 macOS 上能读」）。
 - 只交文字，不留粗体、颜色；文本框（`\shp`）里的字 textutil 不转，读出来是空的（LibreOffice 的 `tdf138210.rtf`）。
 
-### 3.6 本机 HTML 文件：两种做法比较
+### 3.6 本机 HTML 文件（v0.1 定）
 
-| 做法 | 好处 | 坏处 |
-| --- | --- | --- |
-| **A 引擎不解析，交 `other_engine`，提示用 engine-web 的 `web_extract`；App 接线时把 `.html` 直接路由给 engine-web**（推荐） | engine-txt 不依赖 engine-web（不会带上 HTTP、Tavily 那一套）；网页取正文只有一处实现 | 模型可能先找 `txt_read`，要多一次调用 |
-| B 开 feature `html`，依赖 engine-web 的取正文部分 | 一个工具读全部文字文件 | 两个引擎版本绑在一起；engine-web 的取正文要拆成单独的 feature，engine-web 那边多一份约束 |
-
-推荐 A：`txt_info` / `txt_read` 遇到 `.html`、`.htm`、`.xhtml`（不在 EPUB 里的）直接交 `other_engine`，`hint` 写「用 web_extract」；`docs/toolkit.md` 写明 App 把这几种扩展名路由到 engine-web。EPUB 里的 XHTML 照 3.3 自己读（要 id 和分页锚点，通用取正文给不了）。
+引擎不解析：`.html`、`.htm`、`.xhtml`（不在 EPUB 里的）交 `other_engine`，`hint` 写「用 web_extract」；App 把这几种扩展名路由到 engine-web（`docs/toolkit.md`）。没选「开 feature 依赖 engine-web 的取正文」：两个引擎的版本会绑在一起，engine-txt 还会带上 HTTP 那一套。EPUB 里的 XHTML 照 3.3 自己读（要 id 和分页锚点，通用取正文给不了）。
 
 ### 3.7 Pomelo 的 Markdown 写法（v0.3 Phase 5 定稿，`src/pomelo.rs`，`decisions/0006`、`0009`）
 
@@ -236,8 +214,7 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 | 字幕 | `Cue { index, start_ms, end_ms }` | #12 00:12:03,400 → 00:12:06,100 | 时间点 |
 
 - `txt_find` 照 engine-core §5：查询和单元都归一化后比，先整句、找不到再按词（几个词在同一个单元里），交回原样的前后文。
-- 范围参数先挑单元再找：`lines`、`section`（标题路径前缀）、`chapters`（目录序号或标题）、`cues`。
-- 在 engine-core 的 find 发出 tag 之前，单元和 `Loc` 先做好，find 那一 Phase 再接上。
+- 范围参数先挑单元再找：`lines`、`section`（标题路径或目录序号）、`cues`、`time`、`pages`，EPUB 接着读的 `from`。
 
 ## 5. 从三家搬什么、怎么核对旧行为
 
@@ -252,9 +229,9 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 
 ## 6. 样本和真实文件
 
-- **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）和见字如面的写法（`pomelo-note.md`，§3.7 表里的每一样，`Expect.tags`、`Expect.links` 写着该认出的标签和链接）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB（v0.3 Phase 1，`src/samples/epub.rs`）：照 Pith `fixture.rs` 现拼的三份（英文 EPUB 3 带 page-list、英文 EPUB 2 带 `page-map.xml` 和 calibre 拆分的文件、中文 EPUB 2 带导读旁注注释；文字在 `samples/wealth/`），加 `ncx-pagelist.epub`（ncx 的 pageList、指到文件开头的页、指到找不到的文件的页、只有图的封面、`linear="no"`、两位作者）、`anchors.epub`（EPUB 3 没有页码表，正文里的 `page_iv`、`page1`、`page-2`；标题、列表、引用、代码、数据表格、脚注、两种 noteref、不算注释的上标）、`font-obfuscation.epub`（IDPF、Adobe 两种字体混淆，照读）、`encrypted.epub`（AES 加密正文 + `rights.xml`，报 `drm`）、`broken.epub`（截断）、`no-container.epub`、`empty-spine.epub`（报 `damaged`）、`sniff-epub`（没扩展名）；`Expect.page_source` 写着页码该从哪来。
-- **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过；来源和许可证见 `local/SOURCES.md`，v0.2 Phase 6 站主让本机 Claude 从网上找公开材料）：`txt/chardet/` chardet 测试集的 26 份真实编码样本；`txt/novels/` 两版《红楼梦》（Gutenberg 的繁体版、网上的简体网文排版版，都是公有领域）和本机转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本；`subtitles/` Blender 开放电影《Sintel》《Tears of Steel》的社区字幕（GBK、UTF-16、UTF-8 带不带 BOM，CC BY）和 web-platform-tests 的 WebVTT；`rtf/` LibreOffice、pandoc 的 RTF 测试文件；`md/` Vue 中文文档、Rust 中文书、Rust 博客（TOML front matter）、CommonMark 的 README（Setext 标题）。`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；随机截 300 段原文去找（模型照着打的写法，含简体找繁体）都在原处整句找到；字幕的时间行全认出来；顺着 `next` 每份都读得到底。
-- 批量核对：`examples/probe`（或命令行 `engine-txt call txt_info`）把 `local/` 下每份文件读一遍，打印格式、编码、单元数、目录项数、页码来源，人看一遍。
+- **生成样本**（feature `samples`，`samples::generate()` 现拼，提交得了）：UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；Markdown（ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用）和见字如面的写法（`pomelo-note.md`，§3.7 表里的每一样，`Expect.tags`、`Expect.links` 写着该认出的标签和链接）；srt、vtt（样式标记、`NOTE`、无序号）；RTF（手写的最小 RTF）；EPUB（v0.3 Phase 1，`src/samples/epub.rs`）：照 Pith `fixture.rs` 现拼的三份（英文 EPUB 3 带 page-list、英文 EPUB 2 带 `page-map.xml` 和 calibre 拆分的文件、中文 EPUB 2 带导读旁注注释；文字在 `samples/wealth/`），加 `ncx-pagelist.epub`（ncx 的 pageList、指到文件开头的页、指到找不到的文件的页、只有图的封面、`linear="no"`、两位作者）、`anchors.epub`（EPUB 3 没有页码表，正文里的 `page_iv`、`page1`、`page-2`；标题、列表、引用、代码、数据表格、脚注、两种 noteref、不算注释的上标）、`font-obfuscation.epub`（IDPF、Adobe 两种字体混淆，照读）、`encrypted.epub`（Adobe ADEPT 的样子：AES 加密正文 + `rights.xml`）、`drm-readium-lcp.epub`（`license.lcpl`，`encryption.xml` 里是百分号编码的中文文件名）、`drm-apple-fairplay.epub`（`sinf.xml`）、`drm-kobo.epub`（没有 `encryption.xml`，正文是密文），这四份报 `drm`；`encrypted-images.epub`（只加密了图片，照读、记提示）、`apple-fonts.epub`（Apple 的显示设置、`iTunesMetadata.plist`、calibre 书签加混淆字体，照读）；`broken.epub`（截断）、`no-container.epub`、`empty-spine.epub`（报 `damaged`）、`sniff-epub`（没扩展名）；`Expect.page_source` 写着页码该从哪来。
+- **真实文件**（`local/`，不进 Git，测试用环境变量 `ENGINE_TXT_LOCAL` 指过去，没有就跳过；来源和许可证见 `local/SOURCES.md`，v0.2 Phase 6 站主让本机 Claude 从网上找公开材料）：`txt/chardet/` chardet 测试集的 26 份真实编码样本；`txt/novels/` 两版《红楼梦》（Gutenberg 的繁体版、网上的简体网文排版版，都是公有领域）和本机转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本；`subtitles/` Blender 开放电影《Sintel》《Tears of Steel》的社区字幕（GBK、UTF-16、UTF-8 带不带 BOM，CC BY）和 web-platform-tests 的 WebVTT；`rtf/` LibreOffice、pandoc 的 RTF 测试文件；`md/` Vue 中文文档、Rust 中文书、Rust 博客（TOML front matter）、CommonMark 的 README（Setext 标题）。v0.3 站主给的：`md/pomelo/` 96 篇见字如面的笔记，`epub/` 七本电子书和 Pith 本机的两本《国富论》，加上 `examples/paged_epub.rs` 造的两本带页码表的中文书（Phase 6，`docs/compare-epub.md`）。`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；随机截段原文去找（模型照着打的写法，含简体找繁体；EPUB 每本 300 段，笔记从 find 比的字里截）都在原处整句找到；有页码的书每个段中间的分页点前后各截一段，页码各是各的；字幕的时间行全认出来；每一节、每一页、整份顺着 `next` 都读得到底、不重不漏。
+- 给人看：`cargo run --example probe -- local` 把 `local/` 下每份文件读一遍，打印格式、编码、单元数、行数；`cargo run --example dump -- <文件>` 打印一份读出来的元数据、目录、每个单元的位置和文字开头；`examples/paged_epub.rs` 给没有页码的 EPUB 造带页码表的副本。
 
 ## 7. Mac 专属
 
@@ -264,5 +241,4 @@ v0.3 起这一套搬进了 engine-core（它的 `decisions/0008`、设计稿 §8
 
 - **先接哪家 App**（开 v0.4 前问站主）。建议 **Pith 先**：EPUB 从它搬，能逐字对出不变，概念研究直接换成调引擎；Pomelo 接入会带出行为变化（知识库收 EPUB、GBK txt），要站主点头；Peck 最后，换掉 `from_utf8_lossy`。
 - Pomelo 的知识库要不要收 EPUB、Peck 的读文件工具要不要读 EPUB：接入那一版问站主。
-- 字体混淆、DRM 的判定细节：v0.3 Phase 2 用样本、Phase 6 用站主的书核对。
 - 搬过来时发现 Pith 读错的地方：引擎不跟着错，记进 `docs/compare-epub.md`，接 Pith 那一版问站主。

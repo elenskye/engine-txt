@@ -2,6 +2,33 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.3.0（2026-11-28）
+
+EPUB（从 Pith concept-engine 搬来，和 Pith 逐块一致），按纸书页码读和找；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来。编码识别搬进 engine-core。钉 engine-core `v0.4.1`（feature `encoding`）。`rust-version` 1.88，加依赖 `zip` 9。
+
+### 公共接口（都是加的）
+
+- **EPUB**：`Format::Epub`；`open` 也认 Apple Books 存成文件夹的书。`Loc::Epub { spine, file, chapter, paragraph, page }`；单元带 `breaks`（段内分页点）、`ids`、`noterefs`（注释引用）、`html`（`HtmlHints`：标签、外层标签、`epub:type` / `role`、整块粗体）。`Meta` 的 `publisher`、`identifier`、`page_source`（`PageSource::{Nav, PageMap, Ncx, Anchors}`，`label()`）、`warnings`。加密的报 `Error::Drm`（`encryption.xml` 加密了正文、目录、OPF，或正文本身是密文；只混淆字体的照读），坏的报 `Damaged`；解压上限 `ENTRY_MAX`。
+- **读一段**：`Span::Pages`（`Span::pages("110-115")`，纸书页码，两头在段中间截开）；`Span::Resume`（`Span::resume("4:5", 范围)`，EPUB 接着读，序列化成 `{"pages": "102", "from": "4:5", "column": 814}`）；`section` 也认 EPUB 的目录。
+- **Markdown**：`Meta.tags`（照 Pomelo `tags.rs`）；`Unit.links`（`Link { at, kind, target, text }`，`LinkKind::{Wiki, Embed, Link, Image}`）；`UnitKind::Callout { callout: CalloutKind }`（`> [!NOTE]` 五种，`label()` 照 Pomelo 叫备注、提示、重要、注意、小心）。
+- **编码**：识别在 engine-core（`Encoding`、`DetectedBy`、`Newline` 是它的，本引擎再导出，JSON 不变）；去掉 `chardetng`。
+- **工具**：`txt_read`、`txt_find` 加 `pages`、`from`；`txt_info` 加 EPUB 的书名、作者、出版者、目录项数、纸书页码（`data.pages`、`page_source`、`warnings`），Markdown 的标签和链接数（`data.tags`、`data.links`）；`txt_outline` 给 EPUB 的起始页码。清单补了说明和例子。
+
+### 行为变了的
+
+- Markdown 的 front matter 只认文件开头那一块：v0.2 把文档中间两条 `---` 之间的正文也当成 front matter 丢掉（`decisions/0009`）。
+- Markdown 的标题、find 比的字去掉 Bear 的记号（`==高亮==`、色块、`~下划线~`、`:pm-图标:`、折叠记号、`[!NOTE]`），柚子链接换成显示的字，公式留原文。带这些记号的标题，标题路径跟着变。单元的文字照旧是原文。
+
+### App 升级要改什么
+
+```toml
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.0" }
+```
+
+- Rust 要 1.88 以上。App 自己也用 engine-core 的，一起钉到 `v0.4.1`（同一份才不会编两次）。
+- `UnitKind`、`LinkKind`、`CalloutKind`、`PageSource` 都是 `#[non_exhaustive]`，`match` 要留 `_`。
+- 接 EPUB 的看 `docs/toolkit.md`「EPUB」：注释引用的 id 可能落在没有字的单元上，往后看一个单元。
+
 ## v0.2.0（2026-11-27）
 
 首个可接入的版本：txt、Markdown、字幕、RTF，统一的 `txt_find`，给 Agent 的工具包和命令行。钉 engine-core `v0.2.0`。

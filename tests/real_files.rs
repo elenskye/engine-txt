@@ -33,6 +33,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         {
             continue;
         }
+        // 对照程序（`compare/`，带它的 target）和存下的结果（`baseline/`）不是资料
+        if p.is_dir()
+            && p.file_name()
+                .is_some_and(|n| n == "compare" || n == "baseline")
+        {
+            continue;
+        }
         // Apple Books 存成文件夹的 EPUB 算一个文件
         if p.is_dir() && p.extension().is_none_or(|x| x != "epub") {
             walk(&p, out);
@@ -669,4 +676,145 @@ fn real_epubs_read_by_section_and_page_without_gaps() {
             marks.len()
         );
     }
+}
+
+/// v0.3.0 Phase 6：有页码的书（企鹅版、`paged_epub` 造的两本中文书），每个落在段中间的分页点，前后各截一段去找，
+/// 页码各是各的：前面那段是上一页，后面那段是这一页。
+#[test]
+fn real_epub_page_breaks_are_found_on_both_sides() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    for f in epubs(&root) {
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        let d = engine_txt::open(&f, &Options::default()).unwrap();
+        if d.meta.page_source.is_none() {
+            continue;
+        }
+        let (mut tried, mut ok, mut fails) = (0, 0, vec![]);
+        for (i, u) in d.units.iter().enumerate() {
+            for (k, b) in u.breaks.iter().enumerate() {
+                if b.at == 0 || b.at >= u.text.len() {
+                    continue;
+                }
+                // 前后各取八个字，不跨过相邻的分页点
+                let lo = if k > 0 { u.breaks[k - 1].at } else { 0 };
+                let hi = u.breaks.get(k + 1).map_or(u.text.len(), |n| n.at);
+                let before: String = {
+                    let s: Vec<char> = u.text[lo..b.at].chars().collect();
+                    s[s.len().saturating_sub(8)..].iter().collect()
+                };
+                let after: String = u.text[b.at..hi].chars().take(8).collect();
+                let near = Document {
+                    format: d.format,
+                    meta: d.meta.clone(),
+                    outline: vec![],
+                    units: d.units[i.saturating_sub(1)..(i + 2).min(d.units.len())].to_vec(),
+                };
+                for (snippet, at) in [
+                    (
+                        before.trim(),
+                        b.at - before.len() + (before.len() - before.trim_start().len()),
+                    ),
+                    (
+                        after.trim(),
+                        b.at + (after.len() - after.trim_start().len()),
+                    ),
+                ] {
+                    if snippet.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
+                        continue;
+                    }
+                    tried += 1;
+                    let mut q = Query::new(snippet.replace(['\n', '\t'], " "));
+                    q.max_hits = 1000;
+                    let found =
+                        engine_txt::find(&near, &q, None, &engine_txt::Cancel::new()).unwrap();
+                    let want = u.locate(at..at + 1);
+                    if found.hits.iter().any(|h| h.location == want) {
+                        ok += 1;
+                    } else if fails.len() < 5 {
+                        fails.push(format!("{}「{snippet}」", want.label()));
+                    }
+                }
+            }
+        }
+        eprintln!("{name}：段中间换页处前后 {ok}/{tried} 找到原处、页码对；没对上的：{fails:?}");
+        assert!(tried > 0, "{name}：没有落在段中间的分页点");
+        assert_eq!(ok, tried, "{name}");
+    }
+}
+
+/// v0.3.0 Phase 6：`local/md/` 下的 Markdown（站主见字如面的笔记和公开文档），从 find 比的字里随机截一段（模型照着
+/// 读到的样子打），要找到原来那一节的那一段。
+#[cfg(feature = "samples")]
+#[test]
+fn random_markdown_snippets_are_found_where_they_came_from() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let mut files = vec![];
+    walk(&root.join("md"), &mut files);
+    files.retain(|f| f.extension().is_some_and(|x| x == "md"));
+    files.sort();
+    let (mut tried, mut ok, mut fails) = (0, 0, vec![]);
+    let key = |l: &Loc| match l {
+        Loc::Section {
+            path, paragraph, ..
+        } => (path.clone(), *paragraph),
+        _ => unreachable!(),
+    };
+    for (n, f) in files.iter().enumerate() {
+        let d = engine_txt::open(f, &Options::default()).unwrap();
+        let mut rng = Lcg(n as u64 * 104_729 + 17);
+        let mut here = 0;
+        for _ in 0..200 {
+            if here >= 30 || d.units.is_empty() {
+                break;
+            }
+            let i = rng.next(d.units.len());
+            let u = &d.units[i];
+            let plain = engine_txt::markdown_plain(&u.text);
+            let chars: Vec<char> = plain.chars().collect();
+            if chars.len() < 12 {
+                continue;
+            }
+            let len = 6 + rng.next(15);
+            let start = rng.next(chars.len().saturating_sub(len));
+            let snippet: String = chars[start..(start + len).min(chars.len())]
+                .iter()
+                .collect();
+            // 截在连字符上的（「-machine-」）模型不会这样打：字母间的连字符 find 会折掉
+            let snippet = snippet.trim().trim_matches(['-', '_']).trim();
+            if snippet.chars().filter(|c| c.is_alphanumeric()).count() < 4 {
+                continue;
+            }
+            here += 1;
+            tried += 1;
+            let mut q = Query::new(snippet.replace(['\n', '\t'], " "));
+            q.max_hits = 1000;
+            let near = Document {
+                format: d.format,
+                meta: d.meta.clone(),
+                outline: vec![],
+                units: d.units[i.saturating_sub(2)..(i + 3).min(d.units.len())].to_vec(),
+            };
+            let found = engine_txt::find(&near, &q, None, &engine_txt::Cancel::new()).unwrap();
+            if found.hits.iter().any(|h| key(&h.location) == key(&u.loc))
+                && found.hits[0].how == engine_txt::Match::Phrase
+            {
+                ok += 1;
+            } else if fails.len() < 8 {
+                fails.push(format!(
+                    "{}：{}「{snippet}」",
+                    f.file_name().unwrap().to_string_lossy(),
+                    u.loc.label()
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "{} 份 Markdown：{ok}/{tried} 整句找到原来那一段；没找到的：{fails:#?}",
+        files.len()
+    );
+    assert!(ok * 100 >= tried * 99, "整句找到的不到 99%");
 }

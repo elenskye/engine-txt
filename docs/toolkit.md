@@ -1,6 +1,6 @@
 # 工具包的接线说明
 
-> v0.2.0 Phase 5 定稿；v0.3.0 Phase 4 补了 EPUB（下面「EPUB」一节）。格式和骨架是 engine-core `v0.2.0` 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行），清单在 `tools/*.json`，实现在 `src/tools.rs`。
+> v0.2.0 Phase 5 定稿；v0.3.0 补了 EPUB（Phase 4）和见字如面的写法（Phase 5），见下面「Markdown」「EPUB」两节。格式和骨架是 engine-core 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行；现在钉 `v0.4.1`），清单在 `tools/*.json`，实现在 `src/tools.rs`。
 
 ## 有哪些工具
 
@@ -33,7 +33,7 @@
 - **`from`**：`书脊项:块`（都从 1 起，没有字的块也算），只用来接着读，不用自己编。
 - **`txt_find`** 的命中页码精确到命中处（段中间换了页的，取命中处前面最近的分页点）；`pages`、`section` 先挑范围再找。
 - **注释引用**：`Unit.noterefs[].target` 是 `文件#id`。按它找注释正文时，id 可能落在一个没有字的单元上（`<li id="n1"><p>…` 这种，和 Pith 一样，`docs/compare-epub.md`），这时往后看一个单元。
-- 有版权保护的报 `drm`；坏的报 `damaged`；`meta.warnings` 写读的时候跳过、没对上的（`txt_info` 里列出）。
+- 有版权保护的报 `drm`（`encryption.xml` 加密了正文、目录、OPF，或正文本身是密文；只混淆字体的照读，只加密了图片的照读、记一条提示）；坏的报 `damaged`；`meta.warnings` 写读的时候跳过、没对上的（`txt_info` 里列出）。
 
 ## 出错
 

@@ -507,7 +507,31 @@ impl Plain {
             }
         }
         let edits = bear_edits(raw, &code, &math, quote);
-        p.edit(raw, &edits)
+        p.edit(raw, &edits).trim_start()
+    }
+
+    /// 去掉开头的换行（提示框的 `[!NOTE]` 那一行去掉后剩下的）。
+    fn trim_start(mut self) -> Plain {
+        let n = self.text.len() - self.text.trim_start_matches('\n').len();
+        if n == 0 {
+            return self;
+        }
+        self.text.drain(..n);
+        let ends: Vec<usize> = self
+            .pieces
+            .iter()
+            .skip(1)
+            .map(|(s, _)| *s)
+            .chain([self.text.len() + n])
+            .collect();
+        self.pieces = self
+            .pieces
+            .into_iter()
+            .zip(ends)
+            .filter(|(_, end)| *end > n)
+            .map(|((start, r), _)| (start.saturating_sub(n), r))
+            .collect();
+        self
     }
 
     fn push(&mut self, s: &str, r: Range<usize>) {
@@ -833,7 +857,12 @@ mod tests {
         assert_eq!(back("==代码=="), "==代码==");
         assert_eq!(back("线"), "线");
         // 提示框的记号只在第一行；别处的 `[!NOTE]` 照留
-        assert_eq!(Plain::new("> [!TIP]-\n> 提示").text, "\n提示\n");
+        let p = Plain::new("> [!TIP]-\n> 提示");
+        assert_eq!(p.text, "提示\n");
+        assert_eq!(
+            &"> [!TIP]-\n> 提示"[p.raw(0.."提示".len(), "> [!TIP]-\n> 提示")],
+            "提示"
+        );
         assert_eq!(Plain::new("正文 [!NOTE]").text, "正文 [!NOTE]\n");
         // 转义的不是链接
         assert_eq!(Plain::new("\\[\\[不是\\]\\]").text, "[[不是]]\n");

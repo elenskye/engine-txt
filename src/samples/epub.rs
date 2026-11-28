@@ -5,6 +5,8 @@
 //!   EPUB 3（nav 目录 + page-list + `epub:type="pagebreak"`）和 EPUB 2（ncx + `page-map.xml`，页码表写拆分之前的文件名，
 //!   正文拆成 `book1_split_00N.html`，和 calibre 拆过的企鹅版一样）两种拼法；中文是合成的片段（EPUB 2，ncx），带导读、旁注、注释。
 //! - 其余是本仓库写的小书：ncx 的 pageList、正文里的分页锚点、EPUB 3 的脚注和各种块、混淆字体、加密正文、坏文件。
+//! - 版权保护（v0.3.0 Phase 6）：照几种 DRM 在 `META-INF/` 里留下的样子拼（Adobe ADEPT、Readium LCP、Apple FairPlay、
+//!   Kobo 这类不写 `encryption.xml` 的），密文是假的；外加只加密了图片的、Apple 的 META-INF 杂项加混淆字体的两份对照。
 
 use std::io::Write;
 
@@ -60,6 +62,8 @@ pub(super) fn samples() -> Vec<Sample> {
         ok("ncx-pagelist.epub", ncx_pagelist(), Some(PageSource::Ncx)),
         ok("anchors.epub", anchors(), Some(PageSource::Anchors)),
         ok("font-obfuscation.epub", font_obfuscation(), None),
+        ok("apple-fonts.epub", apple_fonts(), None),
+        ok("encrypted-images.epub", encrypted_images(), None),
         // 扩展名不对，看开头认出来
         ok(
             "sniff-epub",
@@ -67,6 +71,9 @@ pub(super) fn samples() -> Vec<Sample> {
             Some(PageSource::Nav),
         ),
         err("encrypted.epub", encrypted(), "drm"),
+        err("drm-readium-lcp.epub", readium_lcp(), "drm"),
+        err("drm-apple-fairplay.epub", fairplay(), "drm"),
+        err("drm-kobo.epub", kobo(), "drm"),
         err("broken.epub", broken(), "damaged"),
         err("no-container.epub", no_container(), "damaged"),
         err("empty-spine.epub", empty_spine(), "damaged"),
@@ -860,6 +867,189 @@ fn encrypted() -> Vec<u8> {
     z.add_bytes("OEBPS/c1.xhtml", &cipher);
     z.finish()
 }
+
+/// 假的密文：看上去是乱码（`seed` 不同，内容不同）。
+fn cipher(len: u32, seed: u32) -> Vec<u8> {
+    (0..len)
+        .map(|i| ((i ^ seed).wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect()
+}
+
+/// 两章的 EPUB 3（nav 目录），文件名和 `encryption.xml` 由调用方定：`files` 是（OPF 里的 href，压缩包里的文件名，正文）。
+fn two_chapters(
+    title: &str,
+    files: [(&str, &str, Vec<u8>); 2],
+    extra: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
+    let mut z = Zip::new();
+    z.add("META-INF/container.xml", CONTAINER);
+    for (name, bytes) in extra {
+        z.add_bytes(name, bytes);
+    }
+    z.add(
+        "OEBPS/content.opf",
+        &opf(
+            "3.0",
+            &format!(
+                "<dc:title>{}</dc:title><dc:language>zh</dc:language><dc:identifier id=\"uid\">urn:engine-txt:{}</dc:identifier>",
+                esc(title),
+                esc(title)
+            ),
+            &[
+                ("nav", "nav.xhtml", XHTML, "nav"),
+                ("c1", files[0].0, XHTML, ""),
+                ("c2", files[1].0, XHTML, ""),
+                ("img", "images/cover.png", "image/png", ""),
+            ],
+            &[("c1", true), ("c2", true)],
+            None,
+        ),
+    );
+    z.add(
+        "OEBPS/nav.xhtml",
+        &xhtml(
+            "目录",
+            "zh",
+            &format!(
+                "<nav epub:type=\"toc\"><ol><li><a href=\"{}\">第一章</a></li><li><a href=\"{}\">第二章</a></li></ol></nav>",
+                files[0].0, files[1].0
+            ),
+        ),
+    );
+    for (_, name, body) in &files {
+        z.add_bytes(name, body);
+    }
+    z.add_bytes("OEBPS/images/cover.png", &cipher(256, 7));
+    z.finish()
+}
+
+/// Readium LCP 的样子：`license.lcpl`（JSON）+ `encryption.xml`（AES-256，先压缩再加密，钥匙在 license 里），
+/// 文件名是中文带空格，`encryption.xml` 里写成百分号编码：报 `drm`。
+fn readium_lcp() -> Vec<u8> {
+    let entry = |uri: &str| {
+        format!(
+            "<enc:EncryptedData><enc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#aes256-cbc\"/>\
+<ds:KeyInfo><ds:RetrievalMethod URI=\"license.lcpl#/encryption/content_key\" Type=\"http://readium.org/2014/01/lcp#EncryptedContentKey\"/></ds:KeyInfo>\
+<enc:CipherData><enc:CipherReference URI=\"{uri}\"/></enc:CipherData>\
+<enc:EncryptionProperties><enc:EncryptionProperty xmlns:ns=\"http://www.idpf.org/2016/encryption#compression\"><ns:Compression Method=\"8\" OriginalLength=\"2048\"/></enc:EncryptionProperty></enc:EncryptionProperties></enc:EncryptedData>"
+        )
+    };
+    let enc = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\">{}{}{}</encryption>",
+        entry("OEBPS/%E7%AC%AC%E4%B8%80%E7%AB%A0%20%E6%B2%B3.xhtml"),
+        entry("OEBPS/%E7%AC%AC%E4%BA%8C%E7%AB%A0%20%E5%B1%B1.xhtml"),
+        entry("OEBPS/images/cover.png"),
+    );
+    let license = r#"{"id":"engine-txt-sample","issued":"2026-11-28T00:00:00Z","provider":"https://example.com","encryption":{"profile":"http://readium.org/lcp/basic-profile","content_key":{"algorithm":"http://www.w3.org/2001/04/xmlenc#aes256-cbc","encrypted_value":"AAAA"},"user_key":{"algorithm":"http://www.w3.org/2001/04/xmlenc#sha256","text_hint":"样本","key_check":"AAAA"}},"links":[],"rights":{"print":10,"copy":2000},"signature":{"algorithm":"http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256","certificate":"AAAA","value":"AAAA"}}"#;
+    two_chapters(
+        "LCP 的书（样本）",
+        [
+            (
+                "%E7%AC%AC%E4%B8%80%E7%AB%A0%20%E6%B2%B3.xhtml",
+                "OEBPS/第一章 河.xhtml",
+                cipher(700, 1),
+            ),
+            (
+                "%E7%AC%AC%E4%BA%8C%E7%AB%A0%20%E5%B1%B1.xhtml",
+                "OEBPS/第二章 山.xhtml",
+                cipher(900, 2),
+            ),
+        ],
+        &[
+            ("META-INF/encryption.xml", enc.into_bytes()),
+            ("META-INF/license.lcpl", license.as_bytes().to_vec()),
+        ],
+    )
+}
+
+/// Apple FairPlay 的样子：`sinf.xml` + `encryption.xml`（`http://itunes.apple.com/dataenc`），外加 Apple 的显示设置和
+/// `iTunesMetadata.plist`：报 `drm`。
+fn fairplay() -> Vec<u8> {
+    let enc = encryption_xml(&[
+        ("http://itunes.apple.com/dataenc", "OEBPS/c1.xhtml"),
+        ("http://itunes.apple.com/dataenc", "OEBPS/c2.xhtml"),
+    ]);
+    let sinf = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><fairplay:sinf xmlns:fairplay=\"http://itunes.apple.com/ns/epub\"><fairplay:sData>AAAA</fairplay:sData></fairplay:sinf>";
+    two_chapters(
+        "FairPlay 的书（样本）",
+        [
+            ("c1.xhtml", "OEBPS/c1.xhtml", cipher(800, 3)),
+            ("c2.xhtml", "OEBPS/c2.xhtml", cipher(600, 4)),
+        ],
+        &[
+            ("META-INF/encryption.xml", enc.into_bytes()),
+            ("META-INF/sinf.xml", sinf.as_bytes().to_vec()),
+            (
+                "META-INF/com.apple.ibooks.display-options.xml",
+                APPLE_OPTIONS.as_bytes().to_vec(),
+            ),
+            ("iTunesMetadata.plist", ITUNES_PLIST.as_bytes().to_vec()),
+        ],
+    )
+}
+
+/// Kobo 这类的样子：`META-INF/` 里只有 `container.xml`，没有 `encryption.xml`，正文直接是密文（钥匙在阅读器的数据库里）。
+/// 看正文的字节认出来：报 `drm`。
+fn kobo() -> Vec<u8> {
+    two_chapters(
+        "Kobo 的书（样本）",
+        [
+            ("c1.xhtml", "OEBPS/c1.xhtml", cipher(1024, 5)),
+            ("c2.xhtml", "OEBPS/c2.xhtml", cipher(1024, 6)),
+        ],
+        &[],
+    )
+}
+
+/// 只加密了图片（正文、目录都没加密）：照读，`warnings` 里记一句。
+fn encrypted_images() -> Vec<u8> {
+    let enc = encryption_xml(&[(
+        "http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+        "OEBPS/images/cover.png",
+    )]);
+    two_chapters(
+        "只加密了图片（样本）",
+        [
+            (
+                "c1.xhtml",
+                "OEBPS/c1.xhtml",
+                xhtml("第一章", "zh", "<h1>第一章</h1><p>正文没加密，照读。</p>").into_bytes(),
+            ),
+            (
+                "c2.xhtml",
+                "OEBPS/c2.xhtml",
+                xhtml("第二章", "zh", "<h1>第二章</h1><p>封面那张图加了密。</p>").into_bytes(),
+            ),
+        ],
+        &[("META-INF/encryption.xml", enc.into_bytes())],
+    )
+}
+
+/// 对照：Apple Books 导出的书常带的 `META-INF/com.apple.ibooks.display-options.xml`、`iTunesMetadata.plist`、calibre 的书签，
+/// 加上只混淆了字体（IDPF）：照读，不报 `drm`。
+fn apple_fonts() -> Vec<u8> {
+    let enc = encryption_xml(&[("http://www.idpf.org/2008/embedding", "OEBPS/fonts/a.otf")]);
+    tiny(
+        "Apple 的杂项和混淆字体（样本）",
+        "<p>这些文件不是版权保护，照样能读。</p>",
+        &[
+            ("META-INF/encryption.xml", enc.as_bytes()),
+            (
+                "META-INF/com.apple.ibooks.display-options.xml",
+                APPLE_OPTIONS.as_bytes(),
+            ),
+            (
+                "META-INF/calibre_bookmarks.txt",
+                b"encoding=json+base64:\nW10=",
+            ),
+            ("iTunesMetadata.plist", ITUNES_PLIST.as_bytes()),
+        ],
+    )
+}
+
+const APPLE_OPTIONS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><display_options><platform name=\"*\"><option name=\"specified-fonts\">true</option></platform></display_options>";
+
+const ITUNES_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>itemName</key><string>样本</string></dict></plist>";
 
 /// 截断的压缩包：开头像 EPUB，后面没了。
 fn broken() -> Vec<u8> {

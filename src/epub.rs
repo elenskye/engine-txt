@@ -445,11 +445,16 @@ impl<'o, A: Archive> Reader<'o, A> {
 
         for (n, file) in spine.iter().enumerate() {
             self.opts.cancel.check()?;
-            let Some(text) = self.text(file)? else {
+            let Some(raw) = self.raw(file)? else {
                 book.warnings
                     .push(format!("书脊里的 {file} 读不到，跳过。"));
                 continue;
             };
+            // 没写进 encryption.xml 的加密（Kobo 这类，钥匙在阅读器里）：正文本身就是密文
+            if looks_encrypted(&raw) {
+                return Err(Error::Drm);
+            }
+            let text = decode_text(&raw, self.fallback);
             let root = markup::parse(&text);
             let ids = page_ids.get(file);
             let mut doc = extract(&root, file, ids, anchors_only);
@@ -508,6 +513,34 @@ impl<'o, A: Archive> Reader<'o, A> {
             }
         }
         Ok(out)
+    }
+}
+
+/// 正文的字节像不像密文：XHTML 去掉 BOM 和开头的空白以后总是 `<` 起头；不是的，开头 1 KB 里有 NUL 或者不是 UTF-8，
+/// 就当加了密。没有 BOM 的 UTF-16（`<\0`、`\0<` 起头）不算。
+fn looks_encrypted(buf: &[u8]) -> bool {
+    if buf.starts_with(&[0xEF, 0xBB, 0xBF])
+        || buf.starts_with(&[0xFF, 0xFE])
+        || buf.starts_with(&[0xFE, 0xFF])
+    {
+        return false;
+    }
+    let start = buf
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(buf.len());
+    let rest = &buf[start..];
+    if rest.is_empty() || rest.starts_with(b"<") || rest.starts_with(&[0, b'<']) {
+        return false;
+    }
+    let head = &rest[..rest.len().min(1024)];
+    if head.contains(&0) {
+        return true;
+    }
+    // 结尾截断的多字节字不算错
+    match std::str::from_utf8(head) {
+        Ok(_) => false,
+        Err(e) => e.error_len().is_some() || e.valid_up_to() + 4 < head.len(),
     }
 }
 
@@ -1562,6 +1595,25 @@ fn unit(b: &Block, d: &Doc) -> Unit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encrypted_bytes_are_told_from_text() {
+        assert!(!looks_encrypted(b"  \n<?xml version=\"1.0\"?><html/>"));
+        assert!(!looks_encrypted(b"\xEF\xBB\xBF<html/>"));
+        assert!(!looks_encrypted(b"<\0h\0t\0m\0l\0>\0"));
+        assert!(!looks_encrypted(b"\0<\0h\0t\0m\0l"));
+        assert!(!looks_encrypted(b""));
+        // GBK 的 XHTML 照样 `<` 起头
+        let (gbk, _, _) = encoding_rs::GBK.encode("<p>中文</p>");
+        assert!(!looks_encrypted(&gbk));
+        // 不是 `<` 起头的明文也不算（坏了，但不是加密）
+        assert!(!looks_encrypted("正文没有标签".as_bytes()));
+        let cipher: Vec<u8> = (0..512u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        assert!(looks_encrypted(&cipher));
+        assert!(looks_encrypted(b"\x93\x11\x00\xab"));
+    }
 
     #[test]
     fn resolves_relative_paths() {

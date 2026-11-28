@@ -1,6 +1,6 @@
 # EPUB：和 Pith concept-engine 的对照
 
-v0.3.0 Phase 3（2026-11-28）。结论：**Pith 的三份夹具、两本《国富论》、站主给的七本书，逐块一致**。只有书的标识取法不一样，这是故意的。
+v0.3.0 Phase 3（2026-11-28），Phase 6 加了两本带页码表的中文书。结论：**Pith 的三份夹具、两本《国富论》、站主给的七本书、两本加了页码表的中文书，逐块一致**。只有书的标识取法不一样，这是故意的。
 
 ## 怎么比
 
@@ -45,13 +45,20 @@ ENGINE_TXT_LOCAL=$PWD/local cargo test --release --features samples --test compa
 | 动物农场 | 395 | 8 | 0 | 0 | 14 | — |
 | 卡夫卡中短篇小说全集 | 1860 | 117 | 0 | 0 | 89 | — |
 | 美丽新世界 | 2030 | 206 | 0 | 0 | 35 | 标识 |
+| 动物农场（加了页码表，ncx 的 pageList） | 395 | 24 | 16 | 0 | 14 | — |
+| 全球通史（加了页码表，EPUB 3 的 page-list） | 4594 | 719 | 16 | 0 | 288 | — |
 
 - **标识**：`Meta.identifier` 只有一个，先取 OPF `unique-identifier` 指的那个；Pith 存的是全部标识，第一个是什么就是什么。四本书的第一个标识不是 `unique-identifier` 指的那个（例：杨敬年译本，Pith 的第一个是 ISBN `9787224094282`，`unique-identifier` 指的是 UUID）。本引擎取的那个在 Pith 的列表里。Pith 接入时如果要 ISBN，再加一个 `identifiers` 字段。
 - 速度：九本书本引擎 release 下一共 0.4 秒（Pith 差不多）。
+- **加了页码表的两本**（Phase 6，站主手头没有带纸书页码的中文书）：`examples/paged_epub.rs` 拿站主的《动物农场》（EPUB 2）、《全球通史》（EPUB 3，Apple Books 的文件夹）造副本，在 16 个段落里插分页锚点（单数页在段首、双数页在段中间），页码表塞进 `toc.ncx` 的 `pageList`，或加一份只有 `page-list` 的 nav（目录照旧从 ncx 来）。第 21–36 页。副本放 `local/epub/`，不进 Git：
+
+  ```bash
+  cargo run --example paged_epub -- local/epub/动物农场.epub "local/epub/动物农场（加了页码表）.epub" ncx
+  ```
 
 ## 故意不一样的（`decisions/0007`）
 
-这几样在真书和夹具里**一处也没碰到**：九本书里没有 `pre`，没有指到拆分前文件名的目录项，没有大小写对不上的文件名，没有非 UTF-8 的正文，也没有加密的书。差别只在生成样本里测（`tests/epub.rs`）。
+这几样在真书和夹具里**一处也没碰到**：九本书里没有 `pre`，没有指到拆分前文件名的目录项，没有大小写对不上的文件名，没有非 UTF-8 的正文，也没有加密的书。差别只在生成样本里测（`tests/epub.rs`；版权保护照几种 DRM 的样子拼了样本，`drm_in_its_several_shapes`）。
 
 | | Pith | engine-txt | 对照测试里的种类 |
 | --- | --- | --- | --- |

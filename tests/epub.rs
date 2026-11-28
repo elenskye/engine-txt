@@ -887,3 +887,68 @@ fn find_within_pages_and_sections() {
     let all = engine_txt::find(&d, &Query::new("pin"), None, &Cancel::new()).unwrap();
     assert!(all.total > f.total);
 }
+
+/// 压缩包里换掉几个文件（别的照搬）。
+fn replace_entries(epub: &[u8], with: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(epub)).unwrap();
+    let names: Vec<String> = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.to_string()))
+        .collect();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for name in names {
+        let mut body = vec![];
+        zip.by_name(&name).unwrap().read_to_end(&mut body).unwrap();
+        if let Some((_, b)) = with.iter().find(|(n, _)| *n == name) {
+            body = b.to_vec();
+        }
+        out.start_file(name.as_str(), opts).unwrap();
+        out.write_all(&body).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn drm_in_its_several_shapes() {
+    let all = samples::generate();
+    let get = |n: &str| all.iter().find(|s| s.name == n).unwrap().bytes.clone();
+    let read = |b: &[u8]| engine_txt::from_bytes(b, Some("a.epub"), &Options::default());
+    for n in [
+        "encrypted.epub",
+        "drm-readium-lcp.epub",
+        "drm-apple-fairplay.epub",
+        "drm-kobo.epub",
+    ] {
+        assert_eq!(read(&get(n)).unwrap_err(), engine_txt::Error::Drm, "{n}");
+    }
+    // 只凭 encryption.xml 也认：正文换成明文，LCP 写的百分号编码的中文文件名照样对得上
+    let plain = "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>明文</p></body></html>";
+    let lcp = replace_entries(
+        &get("drm-readium-lcp.epub"),
+        &[
+            ("OEBPS/第一章 河.xhtml", plain.as_bytes()),
+            ("OEBPS/第二章 山.xhtml", plain.as_bytes()),
+        ],
+    );
+    assert_eq!(read(&lcp).unwrap_err(), engine_txt::Error::Drm);
+    // Kobo 那样没有 encryption.xml 的，正文换成明文就照读（是看正文认出来的）
+    let kobo = replace_entries(
+        &get("drm-kobo.epub"),
+        &[
+            ("OEBPS/c1.xhtml", plain.as_bytes()),
+            ("OEBPS/c2.xhtml", plain.as_bytes()),
+        ],
+    );
+    assert_eq!(read(&kobo).unwrap().units.len(), 2);
+    // 只加密了图片：照读，记一句
+    let d = read(&get("encrypted-images.epub")).unwrap();
+    assert!(d.units.iter().any(|u| u.text.contains("正文没加密")));
+    assert_eq!(d.meta.warnings, ["有 1 个文件（图片之类）加了密，跳过。"]);
+    // 对照：Apple 的显示设置、iTunesMetadata、calibre 书签加混淆字体，不是版权保护
+    let d = read(&get("apple-fonts.epub")).unwrap();
+    assert!(d.units.iter().any(|u| u.text.contains("照样能读")));
+    assert!(d.meta.warnings.is_empty(), "{:?}", d.meta.warnings);
+}

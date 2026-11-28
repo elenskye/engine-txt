@@ -23,7 +23,7 @@ Pith 的一块就是本引擎的一个单元，**没有字的块也留着**：�
 | | Pith | engine-txt | 为什么 |
 | --- | --- | --- | --- |
 | `pre` | 空白合并成一个空格 | 换行和缩进照留（只去掉开头的空行、结尾的空白） | 代码读不了；Pith 的两本《国富论》里没有 `pre`，不影响对照 |
-| 加密的正文 | 读成乱码 | `encryption.xml` 里加密了正文、目录、OPF 的报 `drm`；只混淆字体（IDPF、Adobe）的照读；加密了别的（图片）的照读、进 `warnings` | 设计稿 §3.3 |
+| 加密的正文 | 读成乱码 | `encryption.xml` 里加密了正文、目录、OPF 的报 `drm`；只混淆字体（IDPF、Adobe）的照读；加密了别的（图片）的照读、进 `warnings`。Phase 6 加：正文本身像密文（去掉 BOM 和空白后不是 `<` 起头，开头 1 KB 有 NUL 或不是 UTF-8）也报 `drm`，认 Kobo 这类不写 `encryption.xml` 的 | 设计稿 §3.3 |
 | 解压 | 不限 | 一个文件解压后最多 64 MB（`ENTRY_MAX`），总量不超过 `Options::max_bytes`（默认 200 MB），超了报 `too_large` | 防压缩炸弹 |
 | 取消 | 没有 | 每份正文前查一次 | 准则「五」 |
 | 坏文件 | 一句中文的 `Err(String)` | `damaged`（不是压缩包、没有 container、OPF 读不到、书脊是空的） | 错误分种类 |
