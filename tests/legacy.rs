@@ -114,7 +114,7 @@ fn generated_samples() {
     {
         let (label, pith, pomelo) = compare(&s.bytes);
         rows.push(format!("| {} | {label} | {pith:?} | {pomelo:?} |", s.name));
-        // 设计稿 §5：UTF-8、带 BOM 的、GBK 和 Pith 一致；UTF-8、带 BOM 的 UTF-16 和 Pomelo 一致。
+        // 设计稿 §0：UTF-8、带 BOM 的、GBK 和 Pith 一致；UTF-8、带 BOM 的 UTF-16 和 Pomelo 一致。
         match s.name {
             "utf8.txt" | "utf8-bom.txt" | "crlf.txt" | "notes.md" => {
                 assert_eq!((pith, pomelo), (Same, Same), "{}", s.name)

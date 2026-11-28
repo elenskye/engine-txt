@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.0 完成**（tag `v0.3.0`，2026-11-28）。下一步 v0.4.0 接第一个 App，**先接哪家开工前问站主**。
+现在：**v0.3.1 完成**（tag `v0.3.1`，2026-11-29）。下一步 v0.4.0 接第一个 App，**先接哪家开工前问站主**。引擎自己还缺什么、候选怎么排见 `docs/txt-capabilities.md`，做不做、哪一版做由站主定。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -11,6 +11,7 @@
 | v0.1.0 | 计划、设计稿、骨架 | engine-txt | 完成（没打 tag） |
 | v0.2.0 | txt（猜编码）、Markdown（标题路径、front matter、代码块、表格）、字幕 srt / vtt、RTF（Mac，借 `textutil`）；HTML 交给 engine-web；`txt_info`、`txt_outline`、`txt_read`、`txt_find`；工具包和命令行 | engine-txt | 完成（tag `v0.2.0`） |
 | v0.3.0 | EPUB（从 Pith concept-engine 搬，和 Pith 逐块一致）；按纸书页码读和找；加密的报 `drm`；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来；编码识别搬进 engine-core | engine-txt | 完成（tag `v0.3.0`） |
+| v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
 | v0.4.0 | 接第一个 App（建议 Pith：替掉 concept-engine 的 `epub`、`markup`，能逐块对出不变） | 那个 App 为主，引擎补接口 | 大纲 |
 | v0.5.0 | 接第二个 App（建议 Pomelo：`youzi/files.rs` 的 `decode`、Markdown 切节、标签和柚子链接；知识库收不收 EPUB、GBK txt 接入时问站主） | 同上 | 大纲 |
 | v0.6.0 | 接第三个 App（建议 Peck：读文件工具的非 UTF-8 文字，要不要读 EPUB 接入时问站主） | 同上 | 大纲 |
@@ -29,7 +30,8 @@ App 那边每次接入是它自己的一个版本，程度到时问站主；同�
   3. 和 Pith 逐字对照（`8876bf8`，`docs/compare-epub.md`）；
   4. EPUB 的读和找（`9386766`，`decisions/0008`）；
   5. Pomelo 的 Markdown 写法（`9e6bd76`，`decisions/0009`，`docs/compare-markdown.md`）；
-  6. 真实文件与收尾：站主手头没有带纸书页码的中文书、带版权保护的书，照站主的建议自己造（两本加了页码表的中文书、几种 DRM 在 `META-INF/` 里的样子），见 `HANDOFF.md`。
+  6. 真实文件与收尾（`b8d5f8a`）：站主手头没有带纸书页码的中文书、带版权保护的书，照站主的建议自己造（两本加了页码表的中文书、几种 DRM 在 `META-INF/` 里的样子）。
+- **v0.3.1**（2026-11-29，补丁）：只动文档。设计稿重排（三家旧读法并进 §0，接口写成现在的样子，样本改成表），依赖表、规则里过时的说法改掉；写了能力对比 `docs/txt-capabilities.md`。
 
 ## 用户验收清单
 

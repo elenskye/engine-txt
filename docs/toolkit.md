@@ -1,6 +1,6 @@
 # 工具包的接线说明
 
-> v0.2.0 Phase 5 定稿；v0.3.0 补了 EPUB（Phase 4）和见字如面的写法（Phase 5），见下面「Markdown」「EPUB」两节。格式和骨架是 engine-core 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行；现在钉 `v0.4.1`），清单在 `tools/*.json`，实现在 `src/tools.rs`。
+> 格式和骨架是 engine-core 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行；钉 `v0.4.1`），清单在 `tools/*.json`，实现在 `src/tools.rs`。各格式怎么读见 `docs/design.md` §3。
 
 ## 有哪些工具
 
@@ -44,7 +44,7 @@
 | `not_text` | 二进制、压缩包 | 否 |
 | `unknown_encoding` | 认不出编码（`hint` 说用 `encoding` 指定） | 是 |
 | `other_engine` | HTML、PDF、Word、表格（含 CSV）、幻灯片、图片；`hint` 写该用的工具（`web_extract`、`pdf_read`、`word_read`、`excel_read`、`ppt_read`） | 否 |
-| `drm`、`damaged` | 加密的 EPUB（v0.3）、坏文件（没有时间行的 srt、读不出来的 RTF） | 否 |
+| `drm`、`damaged` | 加密的 EPUB、坏文件（没有时间行的 srt、读不出来的 RTF） | 否 |
 | `bad_range` | 行号、标题、字幕序号、时间、页码超出；`message` 写清一共多少（「第 99 行，一共 7 行」「没有第 999 页；这本书的页码从 101 到 127，一共 27 页」） | 是 |
 
 `message`、`hint` 用引擎自己的（带细节），不是清单里的通用说法。
@@ -96,6 +96,6 @@ cargo run --bin engine-txt -- call txt_find '{"file":"笔记.md","query":"认知
 
 | App | 现在用的 | 换成 |
 | --- | --- | --- |
-| Pith | concept-engine 的 `epub`、`markup`；`research/content.rs` 的 `decode` 和纯文本 | `engine_txt::open` 的单元和目录（EPUB 在 v0.3，块和单元一一对应、和 Pith 逐块一致，`docs/compare-epub.md`；单元的 `html` 是 Pith `Block` 的标签线索）；`decode` 换成 `engine_txt::decode`；段落角色、段落号、中英对齐仍在 Pith |
+| Pith | concept-engine 的 `epub`、`markup`；`research/content.rs` 的 `decode` 和纯文本 | `engine_txt::open` 的单元和目录（EPUB 的块和单元一一对应、和 Pith 逐块一致，`docs/compare-epub.md`；单元的 `html` 是 Pith `Block` 的标签线索）；`decode` 换成 `engine_txt::decode`；段落角色、段落号、中英对齐仍在 Pith |
 | Pomelo | `youzi/files.rs` 的 `decode`、`split_text` | `engine_txt::open` 的单元；每段 6000 字的知识库分段仍在 Pomelo；GBK、Big5 能收了（接入时站主点头） |
 | Peck | `files.rs` 预览、`harness/tools/fs.rs` 读文件（只认 UTF-8） | 文字文件交 `txt_read`、`txt_find`；文件树和预览大小限制仍在 Peck |

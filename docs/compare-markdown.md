@@ -48,7 +48,6 @@ ENGINE_TXT_LOCAL=$PWD/local cargo test --features samples --test legacy --test p
 | front matter 里的 `#注释` | 不算 | 标签 |
 | 表格格子里反引号中间有 `\|`（`` `a\|b [[x]]` ``） | GFM 先按 `\|` 分格子，反引号配不上，`[[x]]` 是链接 | 代码，不算 |
 
-本仓库的 ROADMAP 曾经有第三种写法（改成了 `\|`）。
 
 ## 改之前的结果（v0.3 Phase 5）
 

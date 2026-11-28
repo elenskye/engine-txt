@@ -1,7 +1,7 @@
 //! 生成样本（feature `samples`）：现拼，文字是为本仓库写的，提交得了。
 //!
 //! `generate()` 交回每份样本的文件名、字节和期望的结果；`write_all` 落到目录里（`examples/samples` 写 `samples/out/`）。
-//! 设计见 `docs/design.md` §6。EPUB 的样本在 `samples/epub.rs`（v0.3.0 Phase 1）。
+//! 设计见 `docs/design.md` §5。EPUB 的样本在 `samples/epub.rs`（v0.3.0 Phase 1）。
 
 pub mod epub;
 

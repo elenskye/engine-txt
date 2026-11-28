@@ -129,16 +129,16 @@ engine-txt 是 Peck、Pith、Pomelo 共用的纯文本引擎（独立 Rust 库�
 
 ## 六、本引擎自己的
 
-- **依赖候选**（Phase 里定，登记 `THIRD_PARTY.md`）：编码用 `encoding_rs`（BOM、GBK / GB18030、Big5、UTF-16）+ `chardetng`（没 BOM、不是 UTF-8 时猜）；Markdown 用 `pulldown-cmark`（表格、front matter、带原文偏移）；EPUB 用 `zip` + 从 Pith concept-engine 搬来的容错 XML 读法（`markup`：认 HTML 实体、自闭合、没关上的标签，从不失败），不用 `roxmltree`、`scraper`。工具包、find、取消用 engine-core。
+- **依赖**（`THIRD_PARTY.md`）：编码识别、工具包、find、取消用 engine-core；Markdown 用 `pulldown-cmark`（带原文偏移）；EPUB 用 `zip` + 从 Pith concept-engine 搬来的容错 XML 读法（`src/markup.rs`：认 HTML 实体、自闭合、没关上的标签，从不失败），不用 `roxmltree`、`scraper`。
 - **Mac 专属**：只有 RTF——借系统的 `textutil` 读文字（`cfg(target_os = "macos")`），Linux 上交 `unsupported`。其余全是纯 Rust，Linux 上能编译、能测。
 - **位置约定**（读、目录、find 共用）：
   - txt：行号（从 1 起），一段给起止行；
   - Markdown：标题路径（「第一章 › 一、背景」）+ 这一节里的第几段，另给起止行；
   - EPUB：书脊第几项和文件名、所在章（目录标题）、章里的第几段、页码表的页码（段内分页点精确到命中处）；
   - 字幕：第几条 + 起止时间（`00:12:03,400 → 00:12:06,100`）。
-- **边界**：只读，不改、不生成文件。HTML、XHTML 文件不自己解析，交 `other_engine` 错误，提示用 engine-web 的 `web_extract`；PDF、Word、Excel、PPT 同样指到对应引擎。EPUB 只读没有加密的；有版权保护（`META-INF/encryption.xml` 里加密了正文）的报 `drm`，不尝试解。段落是旁注、注释还是正文，段落号怎么编（Pith 的 `text`）不归本引擎，本引擎只交出块、id、注释引用和分页点。
-- **检查**：`./scripts/check.sh`（`cargo fmt --check`、`cargo test`、`cargo clippy --all-targets -D warnings`）；v0.2 起加 `samples` feature 那一组。Linux 编译检查：`cargo check --target aarch64-unknown-linux-gnu --all-targets`。
-- **真实文件**：放 `local/`（不进 Git）：`local/txt/`（GBK、Big5、UTF-16 的 txt）、`local/epub/`（中文、英文、带页码表的书）、`local/md/`、`local/subtitles/`。测试用环境变量指过去，没有就跳过。
+- **边界**：只读，不改、不生成文件。HTML、XHTML 文件不自己解析，交 `other_engine` 错误，提示用 engine-web 的 `web_extract`；PDF、Word、Excel、PPT 同样指到对应引擎。EPUB 只读没有加密的；有版权保护的（`encryption.xml` 加密了正文，或正文本身是密文，`docs/design.md` §3.3）报 `drm`，不尝试解。段落是旁注、注释还是正文，段落号怎么编（Pith 的 `text`）不归本引擎，本引擎只交出块、id、注释引用和分页点。
+- **检查**：`./scripts/check.sh`（`cargo fmt --check`、`cargo test`、`cargo clippy --all-targets -D warnings`），带不带 `samples` feature 两组。Linux 编译检查：`cargo check --target aarch64-unknown-linux-gnu --all-targets`（带不带 `--features samples`）。
+- **真实文件**：放 `local/`（不进 Git）：`txt/`、`md/`、`epub/`、`subtitles/`、`rtf/`，有什么、从哪来见 `docs/design.md` §5 和 `local/SOURCES.md`。测试用 `ENGINE_TXT_LOCAL` 指过去，没有就跳过。
 - **文档表**：
 
   | 文件 | 放什么 |
@@ -148,7 +148,9 @@ engine-txt 是 Peck、Pith、Pomelo 共用的纯文本引擎（独立 Rust 库�
   | `HANDOFF.md` | 每轮做完更新：当前状态、测试结果、没验的、等站主的、下一步 |
   | `ROADMAP.md` | 版本与 Phase 表、各 App 接入进度、用户验收清单 |
   | `CHANGELOG.md` | 每个发出去的版本：公共接口和工具清单的变化、App 升级要改什么 |
-  | `docs/design.md` | 设计稿：工具清单、Rust 接口、各格式细节、位置和 find、迁移、验收 |
-  | `docs/toolkit.md` | 工具包的接线说明 |
+  | `docs/design.md` | 设计稿：三家原来的读法、Rust 接口、各格式细节、位置和 find、样本和真实文件 |
+  | `docs/toolkit.md` | 工具包的接线说明：参数、结果、出错、App 要交什么、三家各自怎么接 |
+  | `docs/compare-*.md` | 和三家旧实现的对照（编码、Markdown、EPUB） |
+  | `docs/txt-capabilities.md` | 和别家 Harness、三家 App 的需求比：能做到什么、还缺什么（排版本时先看） |
   | `docs/decisions/` | 选型决定，一事一文 |
   | `THIRD_PARTY.md` | 第三方依赖 |

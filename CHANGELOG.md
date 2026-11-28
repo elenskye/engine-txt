@@ -2,6 +2,22 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.3.1（2026-11-29）
+
+只整理文档，代码、公共接口、工具清单都没变（版本号以外）。
+
+- `docs/design.md` 重排：三家原来的读法和搬法并进 §0，Rust 接口写成现在的样子，编码识别的顺序指到 engine-core，样本和真实文件改成表。
+- 新加 `docs/txt-capabilities.md`：和别家 Harness、三家 App 的需求比，能做到什么、还缺什么、之后怎么开发。
+- `THIRD_PARTY.md`、`CLAUDE.md`「六」、`docs/toolkit.md` 里过时的版本和说法改掉。
+
+### App 升级要改什么
+
+改 tag 就行，和 v0.3.0 的代码一样：
+
+```toml
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.1" }
+```
+
 ## v0.3.0（2026-11-28）
 
 EPUB（从 Pith concept-engine 搬来，和 Pith 逐块一致），按纸书页码读和找；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来。编码识别搬进 engine-core。钉 engine-core `v0.4.1`（feature `encoding`）。`rust-version` 1.88，加依赖 `zip` 9。
