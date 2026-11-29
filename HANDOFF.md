@@ -1,31 +1,27 @@
 # HANDOFF
 
-更新：2026-11-29 · v0.3.3 开发完，等 engine-core v0.5.0 推上去再打 tag · 本机 Claude Code
+更新：2026-11-29 · v0.3.2、v0.3.3 发版（tag `v0.3.2`、`v0.3.3`）· 本机 Claude Code
 
-> 准则（2026-11-28）：「五」有「花钱的规矩」（总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`，`0013`）；「三」有「引擎带的大文件」（`0012`）；「二」末尾「改用到的引擎」（`0009`）。本引擎没有付费调用、没有大文件。
->
-> **现在 `Cargo.toml` 有一段指本机的 `[patch]`**：依赖仍写已推的 engine-core `v0.4.1`，`[patch]` 换成本机 `../engine-core`（0.5.0，tag 打了、还没推）。Cargo 即使有 `[patch]` 也要先在 GitHub 上找到依赖写的 tag，所以没推之前不能直接写 `v0.5.0`。
+> 准则（2026-11-28）：「五」有「花钱的规矩」（总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`，`0013`）；「三」有「引擎带的大文件」（`0012`）；「二」末尾「改用到的引擎」（`0009`）。本引擎没有付费调用、没有大文件。`Cargo.toml` 钉 engine-core 的 git tag `v0.5.0`（已推，没有本机路径的 `[patch]`）。
 
 ## 现在在哪
 
-v0.3.2 已发（txt 章回目录，tag `v0.3.2`）。v0.3.3（段落的稳定编号）代码、测试、文档都做完了；engine-core v0.5.0 已提交、打了 tag。等站主把 engine-core 推上去，就把依赖改成 `v0.5.0`、删掉 `[patch]`，再跑一遍检查、打 `v0.3.3`。
+v0.3.3 已发。下一步 **v0.4.0：接 Pith，并进 Pith 1.3.0**（和 engine-web 同一版），在 Pith 的仓库开，程度问站主；引擎要补的（切块、Obsidian 写法、注释配对和页码跨度、ISBN）跟着那一版做。排法见 `ROADMAP.md`、`docs/decisions/0010`。
 
 ## 本轮做了什么
 
-- **v0.3.2**（`dd5e470`，tag `v0.3.2`）：txt 章回目录，见 `CHANGELOG.md`。
-- **engine-core v0.5.0**（`ce9d88e`，tag `v0.5.0`，在 engine-core 仓库）：`stable_id::{normalized, of, assign}`，设计稿 §11，`decisions/0009`。
-- **v0.3.3**：
-  - `Unit::key`，`open`、`from_bytes` 读完填（`src/lib.rs` 的 `with_keys`）；
-  - `find::find_by`（内部）让工具拿到命中单元的编号，`txt_find` 的 `data.hits[].key`、`txt_read` 的 `data.keys`，给模型的文字不变；
-  - 测试：`tests/txt.rs` 的 `stable_keys_in_samples`、`tests/tools.rs` 的 `keys_ride_in_data_only`、`tests/real_files.rs` 的 `stable_keys_survive_edits`；
-  - 文档：设计稿 §2、§4，`docs/toolkit.md`，README、ROADMAP、CHANGELOG，`docs/txt-capabilities.md` 表里一行。
+- **v0.3.2**（`dd5e470`，tag `v0.3.2`）：txt 章回目录（`src/chapters.rs`，设计稿 §3.1）。认「第X回」「第X章」「卷一」「Chapter N」「Book the First」、楔子和尾声这类；书前目录、行首像标题的正文、重复的标题、编号接不上的不算。标题单独成单元，位置换成 `Section`；`Meta::outline_guessed`；`section` 能写「第3回」「chapter 3」。
+- **英文样本**（站主让从网上抓）：Gutenberg 的《白鲸》《双城记》《傲慢与偏见》《爱丽丝漫游奇境》，aleph.pglaf.org 镜像，放 `local/txt/novels/`，记进 `local/SOURCES.md`。
+- **engine-core v0.5.0**（在 engine-core 仓库，`ce9d88e`，tag `v0.5.0`，站主已推）：`stable_id::{normalized, of, assign}`。
+- **v0.3.3**（`fd05989` 开发，本轮最后一笔改钉 tag）：`Unit::key`；`txt_read` 的 `data.keys`、`txt_find` 的 `data.hits[].key`，给模型的文字不变；钉 engine-core `v0.5.0`。
 
 ## 测试
 
-- `./scripts/check.sh`：**通过**（v0.3.2、v0.3.3 各跑过）；`cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples` 通过。engine-core 的 `check.sh` 和 Linux 检查也通过。
+- `./scripts/check.sh`：**通过**（钉 GitHub 上的 `v0.5.0` 以后又跑了一遍）；`cargo check --target aarch64-unknown-linux-gnu --all-targets --features samples` 通过。
 - 真实文件 13 组**通过**（`ENGINE_TXT_LOCAL=$PWD/local cargo test --release --test real_files -- --nocapture`）：
-  - 章回：两版《红楼梦》五种编码都是 120 回；《白鲸》《双城记》《傲慢与偏见》《爱丽丝》章数都对；
+  - 章回：两版《红楼梦》五种编码都是 120 回、每一回都能按「第N回」读到；《白鲸》136（135 章 + 尾声）、《双城记》48（3 卷 45 章）、《傲慢与偏见》61、《爱丽丝》12；书前目录都没混进来；字一个不丢；chardet 的 26 份照旧没有目录；
   - 编号：GBK + CRLF、UTF-16 副本和原文逐个一样；《红楼梦》改一段、插一段、删一段、挪一回之后，3211 段里只有改了、删了的 2 段对不上；179 份真实文件、61,666 个单元没有撞号。
+- engine-core：`check.sh`（25 组）和 Linux 检查通过；写死的编号另用 Python 照同一算法算过。
 
 ## 未完成与已知问题
 
@@ -36,21 +32,15 @@ v0.3.2 已发（txt 章回目录，tag `v0.3.2`）。v0.3.3（段落的稳定编
 
 ## 等站主
 
-1. **push engine-core**（先推它，engine-txt 才能打 `v0.3.3`）：
+1. **push 本仓库**：`main` 和 tag `v0.3.2`、`v0.3.3`（`v0.3.0`、`v0.3.1` 已在 GitHub 上）：
 
    ```bash
-   cd ~/Documents/GitHub/personal-engine-studio/engine-core && git push origin main && git push origin v0.5.0
+   cd ~/Documents/GitHub/personal-engine-studio/engine-txt && git push origin main && git push origin v0.3.2 v0.3.3
    ```
 
-2. **push 本仓库**：`main` 和 tag `v0.3.0`、`v0.3.1`、`v0.3.2`（`v0.3.3` 打了再推）：
-
-   ```bash
-   cd ~/Documents/GitHub/personal-engine-studio/engine-txt && git push origin main && git push origin v0.3.0 v0.3.1 v0.3.2
-   ```
-
-3. **验收**（不挡开发）：`ROADMAP.md`「用户验收清单」。
-4. **开 Pith 1.3.0 时**提醒 Pith 的会话，先改它计划里「engine-txt 不等，先写独立的 crate」那三处：`ROADMAP.md`、`docs/requirements.md` 第 58 行、`docs/decisions/0034` 第 64 行。
+2. **验收**（不挡开发）：`ROADMAP.md`「用户验收清单」。
+3. **开 Pith 1.3.0 时**提醒 Pith 的会话，先改它计划里「engine-txt 不等，先写独立的 crate」那三处：`ROADMAP.md`、`docs/requirements.md` 第 58 行、`docs/decisions/0034` 第 64 行。
 
 ## 下一轮
 
-engine-core 推上去以后：`Cargo.toml` 的 engine-core 改成 `tag = "v0.5.0"`、删掉 `[patch]` 那一段，`cargo update -p engine-core`，`THIRD_PARTY.md` 改成 `v0.5.0`，跑 `./scripts/check.sh`，commit、打 `v0.3.3`、`./scripts/clean.sh --release --yes`。之后是 v0.4.0（接 Pith 1.3.0），见 `ROADMAP.md`。
+v0.4.0 接 Pith（Pith 1.3.0「进知识库的路」，和 engine-web 同一版）：在 Pith 的仓库开，先照它的规矩问程度、写 Phase 计划；Pith 的会话先改它计划里的那三处。做法见 `ROADMAP.md`「v0.4.0」。

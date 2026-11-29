@@ -4,7 +4,7 @@
 
 | 名称 | 版本 | 许可证 | 用途 | 链接 |
 | --- | --- | --- | --- | --- |
-| `engine-core` | tag `v0.4.1`（feature `encoding`） | UNLICENSED（站主自己的） | 取消、文字来源、工具清单、调用、命令行、find；编码识别（带着 `encoding_rs`、`chardetng`） | [repo](https://github.com/elenskye/engine-core) |
+| `engine-core` | tag `v0.5.0`（feature `encoding`） | UNLICENSED（站主自己的） | 取消、文字来源、工具清单、调用、命令行、find；编码识别（带着 `encoding_rs`、`chardetng`）；段落的稳定编号（`stable_id`） | [repo](https://github.com/elenskye/engine-core) |
 | `encoding_rs` | `^0.8.35`（锁在 0.8.35，和 engine-core 同一份） | (Apache-2.0 OR MIT) AND BSD-3-Clause | EPUB 里不是 UTF-8 的正文照声明的编码解；生成样本时编码 | [crate](https://crates.io/crates/encoding_rs) |
 | `serde` | `^1.0.229` | MIT OR Apache-2.0 | 位置、单元、元数据序列化成 JSON | [crate](https://crates.io/crates/serde) |
 | `serde_json` | `^1.0.154` | MIT OR Apache-2.0 | 工具的参数和结果 | [crate](https://crates.io/crates/serde_json) |

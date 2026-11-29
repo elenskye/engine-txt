@@ -13,7 +13,7 @@ samples = []
 
 [dependencies]
 encoding_rs = "^0.8.35"
-engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.4.1", features = ["encoding"] }
+engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.5.0", features = ["encoding"] }
 pulldown-cmark = { version = "^0.13.6", default-features = false }
 serde = { version = "^1.0.229", features = ["derive"] }
 serde_json = "^1.0.154"
@@ -66,7 +66,3 @@ required-features = ["samples"]
 [[test]]
 name = "pomelo"
 required-features = ["samples"]
-
-# engine-core v0.5.0 推上 GitHub 之前：上面仍钉已推的 v0.4.1，这里换成本机的 0.5.0（总仓库 GUIDE「改用到的引擎」）。推上去以后上面改成 v0.5.0、删掉这一段，再打 v0.3.3。
-[patch."https://github.com/elenskye/engine-core"]
-engine-core = { path = "../engine-core" }

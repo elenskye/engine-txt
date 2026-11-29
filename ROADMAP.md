@@ -148,6 +148,9 @@ Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 
   - `./target/release/engine-txt call txt_read '{"file":"local/txt/novels/hongloumeng-gutenberg-24264.txt","section":"第31回"}'`：从「第三十一回 撕扇子作千金一笑」读起；
   - `./target/release/engine-txt call txt_outline '{"file":"local/txt/novels/tale-of-two-cities-gutenberg-98.txt","depth":1}'`：三卷，书前目录不在里面；
   - 有自己的 txt 小说（网上下的那种）就拖进 `local/txt/novels/` 跑一遍 `txt_outline`，看章回认得全不全、有没有把正文认成标题。
+- [ ] v0.3.3：段落的稳定编号：
+  - `./target/release/engine-txt call txt_find '{"file":"local/txt/novels/hongloumeng-web.txt","query":"刘姥姥"}'`：结果的 `data.hits` 每处有一个 8 位的 `key`，给模型的那段文字里没有；
+  - 把一份自己的 Markdown 笔记复制一份，在中间加一段、改另一段，两份各跑一次 `txt_read`：没动过的段，`data.keys` 里的编号一样。
 - [ ] v0.3.0：
   - `./target/release/engine-txt call txt_read '{"file":"local/epub/动物农场（加了页码表）.epub","pages":"22-23"}'`：从第二章第 5 段的第 29 个字起（第 22 页在段中间开始），段中间换页的地方插「〔第 23 页〕」，读起来顺。页码是造的，看的是截得对不对、标记读得顺不顺。
   - `./target/release/engine-txt call txt_find '{"file":"local/epub/动物农场（加了页码表）.epub","query":"那么，我还可不可以在我的鬃毛上扎缎带"}'`：交回「第二章，第 6 段，第 22 页」。
