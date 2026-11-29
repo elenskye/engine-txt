@@ -12,6 +12,7 @@
 //! # Ok::<(), engine_txt::Error>(())
 //! ```
 
+mod chapters;
 mod detect;
 mod encoding;
 mod epub;
@@ -109,7 +110,7 @@ mod tests {
 
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(VERSION, "0.3.1");
+        assert_eq!(VERSION, "0.3.2");
     }
 
     #[test]

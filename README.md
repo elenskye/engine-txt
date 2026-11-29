@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的纯文本引擎（Rust 库）：读 txt（猜编码，GBK、Big5 不乱码）、Markdown（Pomelo 见字如面的写法）、EPUB、RTF、字幕 srt / vtt，交回带位置的文字、目录和元数据，并提供统一的 `txt_find`。只读不写；本机的 HTML 文件交给 engine-web。
 
-> 现在是 **v0.3.1**（tag `v0.3.1`）。下一步 v0.3.2 txt 章回目录、v0.3.3 段落的稳定编号，v0.4.0 起逐个接 App（先 Pith 1.3.0）。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
+> 现在是 **v0.3.2**（tag `v0.3.2`）。下一步 v0.3.3 段落的稳定编号，v0.4.0 起逐个接 App（先 Pith 1.3.0）。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
 
 ## 能做什么
 
@@ -21,7 +21,7 @@ note.meta.tags;               // ["读书", "读书/小说"]
 note.units[2].links;          // 柚子链接、嵌入、链接、图片
 ```
 
-- **txt 和别的文字文件**（`.log`、`.json`、代码……）：编码识别（指定 → BOM → 没有 BOM 的 UTF-16 → UTF-8 → XML 声明 → 猜 GBK、Big5、Shift_JIS 等，在 engine-core），空行或段首缩进分段；位置是行号。
+- **txt 和别的文字文件**（`.log`、`.json`、代码……）：编码识别（指定 → BOM → 没有 BOM 的 UTF-16 → UTF-8 → XML 声明 → 猜 GBK、Big5、Shift_JIS 等，在 engine-core），空行或段首缩进分段；位置是行号。小说认得出单独一行的章回标题（「第X回」「第X章」「Chapter N」……）就有目录，能按章读，位置是章回 + 第几段 + 行号。
 - **Markdown**：最外层的块各一个单元，位置是标题路径 + 本节第几段 + 起止行；front matter 放元数据。见字如面的写法：`#标签`、柚子链接 `[[…]]`、嵌入 `![[…]]`、`==高亮==`、`> [!NOTE]` 提示框、公式；find 去掉这些记号再比。
 - **EPUB**：目录、页码表（四种来源）、段内分页点、注释引用、HTML 线索；位置是章、第几段、纸书页码。按目录、按纸书页码读，接着读不重不漏。有版权保护的报 `drm`；Apple Books 存成文件夹的书也能读。
 - **字幕** srt、vtt：一条一个单元，位置是第几条 + 起止时间。**RTF**（macOS）：借系统 `textutil`。
@@ -37,7 +37,7 @@ cargo run --bin engine-txt -- call txt_find '{"file":"国富论.epub","query":"p
 
 ```toml
 [dependencies]
-engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.1" }
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.2" }
 ```
 
 升级改 tag，回退改回上一个 tag。要 Rust 1.88 以上。

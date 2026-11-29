@@ -69,7 +69,7 @@ Pith 要得最全：编码、Markdown 分节和 Obsidian 写法、EPUB 的块和
 | --- | --- | --- | --- |
 | 按范围读、接着读不重不漏 | ✓ 行、节、字幕条、时间、纸书页码；一次 2 万字（最多 10 万），截在段边上 | 只能按行 | 三家 |
 | 编码识别（GBK、Big5、没有 BOM 的 UTF-16、日文、HZ） | ✓（在 engine-core） | 只有 Cline、Codex 的命令输出 | Peck、Pomelo 现在乱码或拒收；Pith 的 Big5 乱码 |
-| 目录、按节读 | ✓ Markdown、EPUB | 没有 | Pomelo 的目录、Pith 的读整章 |
+| 目录、按节读 | ✓ Markdown、EPUB；txt 的章回（v0.3.2 起） | 没有 | Pomelo 的目录、Pith 的读整章 |
 | 位置：标题路径、第几段、纸书页码、字幕时间 | ✓ | 只有行号（PDF 有页号） | Pith 的引用；Pomelo 的文本引用现在没有位置 |
 | EPUB（目录、页码表、段内分页点、注释引用、认出 DRM、Apple Books 的文件夹） | ✓ 和 Pith 逐块一致 | 拒收 | Pith；Pomelo、Peck 收不收，接入时问 |
 | 见字如面：标签、柚子链接、嵌入、提示框、Bear 记号 | ✓ 和 Pomelo 一样 | 没有 | Pomelo；Obsidian 的写法大半相同 |
@@ -83,7 +83,7 @@ Pith 要得最全：编码、Markdown 分节和 Obsidian 写法、EPUB 的块和
 | 注释正文配对、页码跨度（「110–111」） | ◐ 交注释引用的指向和段内分页点，App 自己配、自己算 | 没有 | Pith `text.rs` |
 | 段落角色、Glasgow 段落号、中英对齐 | — | — | Pith |
 | 书的全部标识（ISBN） | ◐ 只交 `unique-identifier` 指的那一个 | — | Pith 的文献库 |
-| txt 小说的章回目录（单独一行的「第三回」「第十二章」） | ✗ 纯文本没有目录 | 没有 | 三家读中文 txt 小说 |
+| txt 小说的章回目录（单独一行的「第三回」「第十二章」） | ✓ v0.3.2 起（两版《红楼梦》、四本 Gutenberg 的英文书核对过） | 没有 | 三家读中文 txt 小说 |
 | 改好的文字照原编码、原换行变回字节 | ✗（引擎只读） | Claude Code 拒改非 UTF-8 的 | Peck 改 GBK 文件；Pomelo 的 `pomelo_text` 自己做了一份 |
 | 同一份文件反复调用不重读 | ✗ 每次重新解析（20 MB 的 txt 0.5 秒，一本书零点几秒） | — | 影响小 |
 | MOBI、AZW3、FB2 | ✗ 报 `not_text` | 没有 | 计划里没有 |

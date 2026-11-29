@@ -8,8 +8,8 @@
 
 | 工具 | 做什么 | 主要参数 | 结果 |
 | --- | --- | --- | --- |
-| `txt_info` | 格式、编码和认法、换行、大小、行数、段数、字数；书名、作者、出版者、日期、front matter、标题数；Markdown 的 `#标签` 和各种链接的个数；EPUB 的目录项数、纸书页码（第几页到第几页、从哪来）、提示；字幕条数和起止时间 | `file`、`encoding` | `data`：`format`、`encoding`、`newline`、`bytes`、`lines`、`units`、`chars`、`title`、`creators`、`language`、`publisher`、`date`、`identifier`、`front_matter`、`headings`、`cues`、`time`、`page_source`、`pages`（`first`、`last`、`count`）、`warnings`、`tags`、`links`（`wiki`、`embed`、`link`、`image` 的个数） |
-| `txt_outline` | Markdown 的标题目录或 EPUB 的目录，带目录序号（`1.1`）和行号（EPUB 是起始的纸书页码） | `file`、`depth`（默认 6）、`encoding` | `data`：`items`（`number`、`title`、`level`、`children`；Markdown 另有 `first`、`last`，EPUB 另有 `spine`、`file`、`page`）、`total` |
+| `txt_info` | 格式、编码和认法、换行、大小、行数、段数、字数；书名、作者、出版者、日期、front matter、标题数；纯文本认出来的章回数；Markdown 的 `#标签` 和各种链接的个数；EPUB 的目录项数、纸书页码（第几页到第几页、从哪来）、提示；字幕条数和起止时间 | `file`、`encoding` | `data`：`format`、`encoding`、`newline`、`bytes`、`lines`、`units`、`chars`、`title`、`creators`、`language`、`publisher`、`date`、`identifier`、`front_matter`、`headings`、`outline_guessed`（纯文本的目录是按章回标题认的）、`cues`、`time`、`page_source`、`pages`（`first`、`last`、`count`）、`warnings`、`tags`、`links`（`wiki`、`embed`、`link`、`image` 的个数） |
+| `txt_outline` | Markdown 的标题目录、EPUB 的目录、纯文本小说认出来的章回（写明「按章回标题认的」，`docs/design.md` §3.1），带目录序号（`1.1`）和行号（EPUB 是起始的纸书页码） | `file`、`depth`（默认 6）、`encoding` | `data`：`items`（`number`、`title`、`level`、`children`；Markdown、纯文本另有 `first`、`last`，EPUB 另有 `spine`、`file`、`page`）、`total` |
 | `txt_read` | 读一段，带位置标记 | `file`；`lines`（可加 `column`）/ `section` / `cues` / `time` / `pages` 五选一；EPUB 接着读的 `from`（和 `section`、`pages`、`column` 一起）；`max_chars`（默认 20000，200–100000）；`encoding` | `text` 里原文包在 `<file-text>` 里；`data`：`format`、`chars`、`units`、`more`、`next`、`text`；`Output.next` 是接着读的参数 |
 | `txt_find` | 找一个词或一句话 | `file`、`query`、`max_hits`（默认 20）、`context`（默认 40）；范围同 `txt_read`；`encoding` | engine-core 的 `Found<Loc>`：`hits`（`location`、`before`、`matched`、`after`、`how`、`source`）、`total`、`truncated` |
 
@@ -28,7 +28,7 @@
 ## EPUB
 
 - **读出来的样子**（`decisions/0008`）：章变了先写一行章的路径「〔第一部 › 一〕」；标题写成 Markdown 的 `#`（页码变了时前一行「〔第 110 页〕」）；别的段前一行「〔第 3 段，第 110 页〕」，从段中间起加「第 N 字起」；段中间换页的地方插「〔第 111 页〕」。没有字的单元（分页锚点、只带 id 的块）不写。
-- **`section`**：目录序号（`txt_outline` 的 `number`）或标题路径（可以只写后几级；最后一级可以只写开头，「第二章」找「第二章 论分工的原由」，但「CHAPTER I」不找「CHAPTER II」）。一节到下一个同级或上级目录项为止，含下面的小节。
+- **`section`**：目录序号（`txt_outline` 的 `number`）或标题路径（可以只写后几级；最后一级可以只写开头，「第二章」找「第二章 论分工的原由」，但「CHAPTER I」不找「CHAPTER II」）；认出章回的纯文本还能写章回号，「第3回」找「第三回 托内兄如海荐西宾」，「chapter 3」找「CHAPTER III.」。一节到下一个同级或上级目录项为止，含下面的小节。
 - **`pages`**：照书里页码的写法（`txt_info` 的 `pages`），不分大小写；从第一页的分页点读到最后一页后面的下一个分页点，段中间也截开。最后一页后面没有分页点时读到那一份正文的末尾。书里没有页码表报 `bad_range`（「这本书没有纸书页码，用 section」）。
 - **`from`**：`书脊项:块`（都从 1 起，没有字的块也算），只用来接着读，不用自己编。
 - **`txt_find`** 的命中页码精确到命中处（段中间换了页的，取命中处前面最近的分页点）；`pages`、`section` 先挑范围再找。

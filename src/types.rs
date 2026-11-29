@@ -61,7 +61,7 @@ impl Default for Options {
 pub struct Document {
     pub format: Format,
     pub meta: Meta,
-    /// 目录树（Markdown 的标题、EPUB 的目录）；txt 和字幕是空的。
+    /// 目录树（Markdown 的标题、EPUB 的目录、txt 认出来的章回）；别的 txt 和字幕是空的。
     pub outline: Vec<OutlineItem>,
     /// 按原文顺序的单元；读和 find 都用它。
     pub units: Vec<Unit>,
@@ -97,6 +97,8 @@ pub struct Meta {
     pub lines: u32,
     /// Markdown 正文里的 `#标签`（照 Pomelo 的规则，代码里的不算），去重、按出现顺序。
     pub tags: Vec<String>,
+    /// 目录是按章回标题认出来的（txt：单独一行的「第X回」「Chapter N」……），不是文件自己写的。
+    pub outline_guessed: bool,
     /// 读的时候跳过或没对上的东西（EPUB：读不到的正文、指向找不到的文件的页码），一条一句中文。
     pub warnings: Vec<String>,
 }

@@ -303,6 +303,11 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
             text += &format!("\n链接：{}", named.join("、"));
         }
     }
+    if doc.format == Format::Text && n_headings > 0 {
+        text += &format!(
+            "\n目录：{n_headings} 个章回（按章回标题认的；txt_outline 看目录，txt_read 的 section 按章读）"
+        );
+    }
     let span = cue_span(&doc);
     if doc.format == Format::Subtitles {
         text += &format!("\n字幕：{cues} 条");
@@ -347,6 +352,7 @@ fn txt_info(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
         "identifier": m.identifier,
         "front_matter": m.front_matter,
         "headings": n_headings,
+        "outline_guessed": m.outline_guessed,
         "cues": cues,
         "time": span.map(|(a, b)| json!({ "start_ms": a, "end_ms": b })),
         "page_source": m.page_source,
@@ -438,12 +444,27 @@ fn txt_outline(
             Format::Epub => {
                 "这本 EPUB 没有目录。读用 txt_read（不给范围从头读，或按 pages）。".to_string()
             }
+            Format::Text => format!(
+                "这份纯文本没认出章回标题（单独一行的「第X回」「第X章」「Chapter N」这类），没有目录。读用 txt_read 的 lines（一共 {} 行）。",
+                doc.meta.lines
+            ),
             _ => format!(
                 "{}没有目录。读用 txt_read 的 lines（一共 {} 行）。",
                 doc.format.label(),
                 doc.meta.lines
             ),
         }
+    } else if doc.meta.outline_guessed {
+        // 第一个章回前面的字（书名、版权页、序）
+        let before = match doc.outline.first().map(|i| &i.loc) {
+            Some(Loc::Section { first, .. }) if *first > 1 => {
+                format!("\n\n第 1–{} 行在第一个章回之前，用 lines 读。", first - 1)
+            }
+            _ => String::new(),
+        };
+        format!(
+            "目录（{total} 个，按章回标题认的）：{body}{before}\n\n读某一回：txt_read 的 section 写目录序号（如 \"3\"）、章回号（如 \"第3回\"、\"chapter 3\"）或标题。"
+        )
     } else {
         format!(
             "目录（{total} {}）：{body}\n\n读某一节：txt_read 的 section 写目录序号（如 \"1.1\"）或标题。",

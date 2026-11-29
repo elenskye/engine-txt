@@ -54,6 +54,11 @@ pub const EN: &str = "Notes from the harbour\n\nThe boats left early this mornin
 /// GB18030 才有的字（四字节）和欧元符号。
 pub const ZH_GB18030: &str = "四字节的字：𠮷野家。欧元符号：€。\n\n第二段照常。\n";
 
+/// 带章回的中文小说（`txt_outline` 认出 6 个：楔子、卷一 › 第一回、第二回、卷二 › 第三回）。
+pub const CHAPTERS_ZH: &str = "石桥镇记\n\n目录\n楔子\n卷一　春\n第一回　河水涨了　石桥上的人\n第二回　卖茶的老李　洗衣的阿婆\n卷二　夏\n第三回　北边来的风　南边去的船\n\n楔子\n\n　　镇上的人都说，这条河比镇子老。\n\n卷一　春\n\n第一回　河水涨了　石桥上的人\n------------------------------\n　　三月里河水涨起来，岸边的柳树刚冒出新芽。\n　　我沿着河堤往北走，路过一座石桥。\n\n第二回　卖茶的老李　洗衣的阿婆\n\n　　老李在桥头卖茶，阿婆在桥下洗衣服。\n第三回中说的那条船，这里先不提。\n\n卷二　夏\n\n第三回　北边来的风　南边去的船\n\n第三回　北边来的风　南边去的船\n\n　　夏天的风从北边吹过来，船往南边去了。\n";
+/// 带章的英文小说（PART ONE › CHAPTER I. The Boats、CHAPTER II. The Wind，PART TWO › CHAPTER III. The Market、Epilogue）。
+pub const CHAPTERS_EN: &str = "THE HARBOUR BOOK\n\nContents\n\nCHAPTER I.     The Boats\nCHAPTER II.    The Wind\nCHAPTER III.   The Market\n\nPART ONE\n\nCHAPTER I.\nThe Boats\n\nThe boats left early this morning. Chapter 2 of the log\nrecords the weather.\n\nCHAPTER II. The Wind\n\nThe wind was cold and the sky was clear.\n\nPART TWO\n\nCHAPTER III. The Market\n\nBy noon the fish market had closed.\n\nEpilogue\n\nNothing more happened that year.\n";
+
 /// 全部生成样本。
 pub fn generate() -> Vec<Sample> {
     let mut out = vec![
@@ -185,6 +190,21 @@ pub fn generate() -> Vec<Sample> {
             "UTF-8",
             DetectedBy::Valid,
             &novel(),
+        ),
+        // 带章回的小说（v0.3.2）：书前目录、楔子、卷和回、标题下面的分隔线、紧挨着重复的标题、行首像标题的正文
+        text(
+            "chapters.txt",
+            CHAPTERS_ZH.as_bytes().to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            CHAPTERS_ZH,
+        ),
+        text(
+            "chapters-en.txt",
+            CHAPTERS_EN.as_bytes().to_vec(),
+            "UTF-8",
+            DetectedBy::Valid,
+            CHAPTERS_EN,
         ),
         text("empty.txt", vec![], "UTF-8", DetectedBy::Valid, ""),
         // 文件里声明的编码

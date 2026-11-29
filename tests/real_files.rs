@@ -218,6 +218,184 @@ fn novels_in_every_encoding_split_the_same() {
     }
 }
 
+fn flat(items: &[OutlineItem]) -> Vec<&OutlineItem> {
+    let mut out = vec![];
+    for i in items {
+        out.push(i);
+        out.extend(flat(&i.children));
+    }
+    out
+}
+
+/// v0.3.2：两版《红楼梦》（五种编码）和四本 Gutenberg 的英文书认出章回目录；书前目录、正文里的句子不算，字一个不丢。
+#[test]
+fn novels_have_chapter_outlines() {
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    // （文件，一共几个标题，最上一层几个，第一个，最后一个，按章回号读的写法）
+    let web = (
+        "第1章 甄士隐梦幻识通灵 贾雨村风尘怀闺秀",
+        "第120章 甄士隐详说太虚情 贾雨村归结红楼梦",
+    );
+    let gut = (
+        "第一回 甄士隱夢幻識通靈 賈雨村風塵怀閨秀",
+        "第一二零回 甄士隱詳說太虛情 賈雨村歸結紅樓夢",
+    );
+    let want = [
+        ("hongloumeng-web.txt", 120, 120, web, Some("第{}章")),
+        (
+            "hongloumeng-web.gbk-crlf.txt",
+            120,
+            120,
+            web,
+            Some("第{}章"),
+        ),
+        (
+            "hongloumeng-gutenberg-24264.txt",
+            120,
+            120,
+            gut,
+            Some("第{}回"),
+        ),
+        (
+            "hongloumeng-gutenberg.big5.txt",
+            120,
+            120,
+            gut,
+            Some("第{}回"),
+        ),
+        (
+            "hongloumeng-gutenberg.utf16-bom.txt",
+            120,
+            120,
+            gut,
+            Some("第{}回"),
+        ),
+        (
+            "moby-dick-gutenberg-2701.txt",
+            136,
+            136,
+            ("CHAPTER 1. Loomings.", "Epilogue"),
+            None,
+        ),
+        (
+            "tale-of-two-cities-gutenberg-98.txt",
+            48,
+            3,
+            (
+                "Book the First--Recalled to Life",
+                "CHAPTER XV. The Footsteps Die Out For Ever",
+            ),
+            None,
+        ),
+        (
+            "pride-and-prejudice-gutenberg-1342.txt",
+            61,
+            61,
+            ("Chapter I.", "CHAPTER LXI."),
+            Some("chapter {}"),
+        ),
+        (
+            "alice-gutenberg-11.txt",
+            12,
+            12,
+            (
+                "CHAPTER I. Down the Rabbit-Hole",
+                "CHAPTER XII. Alice’s Evidence",
+            ),
+            Some("Chapter {}"),
+        ),
+    ];
+    let mut checked = 0;
+    for (name, total, top, (head, tail), by_number) in want {
+        let Some(d) = open(&root, &format!("txt/novels/{name}")) else {
+            eprintln!("没有 {name}，跳过");
+            continue;
+        };
+        let items = flat(&d.outline);
+        assert!(d.meta.outline_guessed, "{name}");
+        assert_eq!(
+            (items.len(), d.outline.len()),
+            (total, top),
+            "{name} 的章回数"
+        );
+        assert_eq!(items[0].title, head, "{name}");
+        assert_eq!(items[total - 1].title, tail, "{name}");
+        // 字一个不丢：单元里不算空白的字 = 原文不算空白的字
+        let bytes = std::fs::read(root.join(format!("txt/novels/{name}"))).unwrap();
+        let text = engine_txt::decode(&bytes, None).unwrap().text;
+        assert_eq!(
+            d.chars(),
+            text.chars().filter(|c| !c.is_whitespace()).count(),
+            "{name}"
+        );
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut prev = 0;
+        for (k, it) in items.iter().enumerate() {
+            let Loc::Section { first, last, .. } = it.loc else {
+                panic!("{name}")
+            };
+            assert!(first > prev, "{name}：第 {} 个标题的行号没往后走", k + 1);
+            prev = last;
+            // 标题就在它说的那几行里
+            let at = lines[first as usize - 1..last as usize].join(" ");
+            let at: String = at.split_whitespace().collect::<Vec<_>>().join(" ");
+            let lead = it.title.split(' ').next().unwrap();
+            assert!(
+                at.contains(lead),
+                "{name}：第 {first} 行不是「{}」",
+                it.title
+            );
+            // 按目录序号读，从这个标题读起
+            if d.outline.len() == items.len() {
+                let e = d
+                    .read(Some(&Span::section(&(k + 1).to_string())), 300)
+                    .unwrap();
+                assert!(
+                    e.text.starts_with(&format!("〔第 {first}")),
+                    "{name} 第 {} 项",
+                    k + 1
+                );
+            }
+        }
+        // 按章回号读（第3回、chapter 3……），每一回都落在目录里的那一项上
+        if let Some(fmt) = by_number {
+            for (k, it) in items.iter().enumerate() {
+                let q = fmt.replace("{}", &(k + 1).to_string());
+                let r = d
+                    .select(&Span::section(&q))
+                    .unwrap_or_else(|e| panic!("{name} {q}：{e}"));
+                assert_eq!(d.units[r.start].loc, it.loc, "{name} {q}");
+            }
+        }
+        eprintln!(
+            "{name}：{total} 个（最上一层 {top} 个），第一个在第 {} 行",
+            match items[0].loc {
+                Loc::Section { first, .. } => first,
+                _ => 0,
+            }
+        );
+        checked += 1;
+    }
+    // 别的 txt（chardet 的网页文字）照旧没有目录
+    let mut files = vec![];
+    walk(&root.join("txt/chardet"), &mut files);
+    for f in &files {
+        let d = engine_txt::open(f, &Options::default()).unwrap();
+        assert!(
+            d.outline.is_empty(),
+            "{} 认出了 {} 个章回",
+            f.display(),
+            d.outline.len()
+        );
+    }
+    eprintln!(
+        "章回目录：{checked} 本；没有章回的 {} 份照旧没有目录",
+        files.len()
+    );
+}
+
 /// 确定的伪随机数（不引依赖）。
 struct Lcg(u64);
 impl Lcg {
@@ -277,9 +455,13 @@ fn snippets(d: &Document, count: usize, seed: u64, simplify: bool) -> (usize, us
             typed
         };
         let want = u.locate(at..at + 1);
-        let Loc::Lines {
+        // 认出章回的小说，位置是章回 + 第几段 + 行号
+        let (Loc::Lines {
             first: want_line, ..
-        } = want
+        }
+        | Loc::Section {
+            first: want_line, ..
+        }) = want
         else {
             panic!()
         };
@@ -292,7 +474,7 @@ fn snippets(d: &Document, count: usize, seed: u64, simplify: bool) -> (usize, us
         ))
         .unwrap();
         let found = engine_txt::find(d, &q, Some(&scope), &engine_txt::Cancel::new()).unwrap();
-        let hit = found.hits.iter().any(|h| matches!(h.location, Loc::Lines { first, last } if first <= want_line && want_line <= last.max(first)));
+        let hit = found.hits.iter().any(|h| matches!(h.location, Loc::Lines { first, last } | Loc::Section { first, last, .. } if first <= want_line && want_line <= last.max(first)));
         if hit && found.hits[0].how == engine_txt::Match::Phrase {
             ok += 1;
         } else if fails.len() < 8 {

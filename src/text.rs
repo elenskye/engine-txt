@@ -1,4 +1,5 @@
 //! 纯文本：空行分段，位置是行号（`docs/design.md` §3.1）。没有空行、靠段首缩进分段的（中文小说常见）在缩进处分段。
+//! 认得出章回标题的（`chapters.rs`），位置改成章回 + 本节第几段 + 行号，交出目录。
 //!
 //! 一段超过 2000 字时切开：先按整行装（一行一段、没有空行的小说），单独一行超过 2000 字的
 //! （网文常见）按句末切，找不到句末才硬切。切出来的每块都是原文的一段连续文字，行号照原文。
@@ -12,18 +13,21 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
     opts.cancel.check()?;
     let d = encoding::decode(bytes, opts.encoding.as_deref())?;
     opts.cancel.check()?;
-    let units = paragraphs(&d.text, &opts.cancel)?;
+    let mut units = paragraphs(&d.text, &opts.cancel)?;
+    opts.cancel.check()?;
+    let outline = crate::chapters::apply(&mut units);
     let meta = Meta {
         encoding: Some(d.encoding),
         newline: d.newline,
         bytes: bytes.len() as u64,
         lines: line_count(&d.text),
+        outline_guessed: !outline.is_empty(),
         ..Meta::default()
     };
     Ok(Document {
         format: Format::Text,
         meta,
-        outline: vec![],
+        outline,
         units,
     })
 }

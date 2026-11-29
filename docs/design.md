@@ -34,7 +34,7 @@
 let doc = engine_txt::open(path, &Options::default())?;   // 或 from_bytes(bytes, Some("名字.txt"), &opts)
 doc.format;      // Format::{Text, Markdown, Subtitles, Rtf, Epub}
 doc.meta;        // 下面的 Meta
-doc.outline;     // Vec<OutlineItem { title, level, loc, children }>
+doc.outline;     // Vec<OutlineItem { title, level, loc, children }>：Markdown 的标题、EPUB 的目录、txt 认出来的章回（§3.1）
 doc.units;       // Vec<Unit>：按原文顺序
 doc.chars();     // 字数（不算空白）
 
@@ -48,6 +48,7 @@ pub struct Meta {
     pub page_source: Option<PageSource>,  // EPUB 页码从哪来：Nav | Ncx | PageMap | Anchors；label() 给人看
     pub bytes: u64, pub lines: u32,
     pub tags: Vec<String>,                // Markdown 的 #标签（§3.7）
+    pub outline_guessed: bool,            // txt 的目录是按章回标题认出来的（§3.1）
     pub warnings: Vec<String>,            // EPUB 读的时候跳过、没对上的，一条一句中文
 }
 
@@ -110,6 +111,24 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 - 块里有两行以上段首缩进的（行首全角空格，或两个以上半角空格后接非 ASCII 的字），在每个缩进的行前分段，没缩进的行算上一段的折行。
 - 中文硬折行的块（以汉字为主、折行宽度至少 20 字）里，哪怕只有一行缩进也分段；上一行比折行宽度短四分之一以上时，下一行另起一段（章回标题、「（本章完）」、单独一行的诗句）。折行宽度取块里十字以上的行最常见的长度。代码和英文的缩进、英文参差的右边不算。
 - 一段超过 2000 字时切开：先按整行装，单独一行超过 2000 字的在 2000 字以内找最后一个句末切，找不到才硬切。切出来的每块都是原文里连续的一段，行号照原文。
+
+**章回目录**（`src/chapters.rs`，v0.3.2，用两版《红楼梦》的五种编码和四本 Gutenberg 的英文书定）：
+
+- **像标题的一行**：
+  - 「第X回」「第X章」，也认节、卷、部、篇、集、册、折、幕，后面可以跟回目。X 是汉字数（含「两」「〇」「廿」，逐位写的「一一九」「一二零」）、阿拉伯数字、全角数字；
+  - 「卷一」「卷之三」；
+  - 「Chapter 12」「CHAPTER IV.」「Chapter One」「Book the First--Recalled to Life」「Part II」，英文的第一个字母要大写；
+  - 楔子、引子、序、前言、尾声、后记、番外、Prologue、Epilogue（没有编号）；
+  - 外面套的括号去掉（网上版写成 `[(第1章  回目)]`），跨段只剩一半的括号也去掉（「Chapter I.]」）。
+  - 不算：中文 40 字、英文 80 字以上；回目里有句中标点（，。！？；、）——两版都有行首就是「第四回中既将……」的正文。半角的「?」「!」不算标点，是转码时丢的字。
+- **单独一行**：单独成段的整段看；几行的段里，像标题的行要下一行是分隔线（「------」），或者（中文）是这一段的最后一行、第一行且下一行有段首缩进、回目有两句以上且在段首或上一行以句号收尾（Gutenberg 版有三回的标题和下一段连在一起，后面还粘着「話」「卻」，这一两个字不进标题）。
+- **两行一段的标题**：第一行像标题、合起来又很短的整段是标题（「CHAPTER I.」下一行是章名，标题太长折成两行，「第五回」「------」下一行是回目）。
+- **前后对一遍**：
+  - 书前目录：三行以上都像标题的一整块是目录块；同一种标题紧挨着（中间只有分隔线、目录块），前一个是目录项；一串紧挨着的里、后文还有一模一样的标题的，也是目录项。卷名后面紧跟第一章、目录后面紧跟第一章，都留着。
+  - 同一种、同一个编号紧挨着又出现的（中间不到 50 字），只留一个。
+  - 编号要和同一种的前一个或后一个差 1 到 5，都接不上的不算；只出现一次的卷、部留着。
+  - 整份认出 3 个以上带编号的才算有目录，不然单元一点不变。
+- **交出来的**：标题单独成一个单元（`Heading`，卷 > 回、章 > 节，出现了的几层从 1 起排；楔子、尾声和前一个同级），单元的位置改成 `Section`（和 Markdown 一样：标题路径、本节第几段、行号），`meta.outline_guessed` 为真。`section` 能写目录序号、标题，也能写「第3回」「chapter 3」（和标题的章回号比，汉字数、罗马数字都对得上）。
 - 速度：20 MB 的 GBK 小说（23 万行）release 下 0.5 秒，内存约 126 MB。
 
 ### 3.2 Markdown：按块切单元（`src/markdown.rs`）
@@ -185,7 +204,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 | 格式 | `Loc` | 给模型的写法 | 给人回跳 |
 | --- | --- | --- | --- |
 | txt、RTF | `Lines { first, last }` | 第 120 行 / 第 120–135 行 | 行号 |
-| Markdown | `Section { path, paragraph, first, last }` | 第一章 › 一、背景，第 3 段（第 40 行） | 行号 |
+| Markdown、认出章回的 txt | `Section { path, paragraph, first, last }` | 第一章 › 一、背景，第 3 段（第 40 行） | 行号 |
 | EPUB | `Epub { spine, file, chapter, paragraph, page }` | 第二章，第 14 段，第 110 页 | `file` + 最近的 id |
 | 字幕 | `Cue { index, start_ms, end_ms }` | #12 00:12:03,400 → 00:12:06,100 | 时间点 |
 
@@ -198,7 +217,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 | 格式 | 样本 |
 | --- | --- |
-| txt | UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制 |
+| txt | UTF-8、带 BOM 的 UTF-8、UTF-16 LE / BE（有、无 BOM）、GBK、Big5、Shift_JIS、`\r\n` 换行、没有空行的长文、二进制；`chapters.txt`、`chapters-en.txt` 带章回（书前目录、楔子、卷、分隔线、重复的标题、行首像标题的正文；PART、两行的标题、Epilogue） |
 | Markdown | ATX 和 Setext 标题、嵌套、代码块里的 `#`、表格、front matter、列表、引用；`pomelo-note.md` 是 §3.7 表里的每一样 |
 | 字幕、RTF | srt、vtt（样式标记、`NOTE`、无序号）；手写的最小 RTF |
 | EPUB（`src/samples/epub.rs`） | 照 Pith `fixture.rs` 现拼的三份（文字在 `samples/wealth/`）；`ncx-pagelist.epub`、`anchors.epub`（两种页码来源和各种块）；`font-obfuscation.epub`、`apple-fonts.epub`、`encrypted-images.epub`（照读）；`encrypted.epub`（Adobe ADEPT）、`drm-readium-lcp.epub`、`drm-apple-fairplay.epub`、`drm-kobo.epub`（报 `drm`）；`broken.epub`、`no-container.epub`、`empty-spine.epub`（报 `damaged`）；`sniff-epub`（没扩展名） |
@@ -207,13 +226,13 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 
 | 目录 | 有什么 |
 | --- | --- |
-| `txt/` | chardet 测试集的 26 份真实编码样本；两版《红楼梦》和转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本 |
+| `txt/` | chardet 测试集的 26 份真实编码样本；两版《红楼梦》和转出的 GBK + CRLF、Big5、带 BOM 的 UTF-16 副本；Gutenberg 的《白鲸》《双城记》《傲慢与偏见》《爱丽丝漫游奇境》 |
 | `md/` | Vue 中文文档、Rust 中文书、Rust 博客、CommonMark 的 README；`pomelo/` 站主 96 篇见字如面的笔记 |
 | `epub/` | 站主的七本书、Pith 本机的两本《国富论》、`examples/paged_epub.rs` 造的两本带页码表的中文书 |
 | `subtitles/`、`rtf/` | 《Sintel》《Tears of Steel》的社区字幕（GBK、UTF-16、UTF-8）和 WebVTT 测试文件；LibreOffice、pandoc 的 RTF 测试文件 |
 | `compare/`、`baseline/` | 不是资料：和 Pith 对照的小程序（`docs/compare-epub.md`）、Phase 5 改之前的结果（`docs/compare-markdown.md`） |
 
-`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；随机截段原文去找（含简体找繁体）都在原处整句找到；段中间的分页点前后各截一段，页码各是各的；字幕的时间行全认出来；每一节、每一页、整份顺着 `next` 都读得到底、不重不漏。给人看：`cargo run --example probe -- local`（每份文件的格式、编码、单元数）、`cargo run --example dump -- <文件>`（元数据、目录、每个单元的位置和开头）。
+`tests/real_files.rs` 核对：编码副本分出来的单元逐字一样；小说的章回数（《红楼梦》五份都是 120 回，《白鲸》135 章加尾声，《双城记》3 卷 45 章，《傲慢与偏见》61 章，《爱丽丝》12 章）、书前目录不算、每一回都能按章回号读到、字一个不丢，chardet 那些照旧没有目录；随机截段原文去找（含简体找繁体）都在原处整句找到；段中间的分页点前后各截一段，页码各是各的；字幕的时间行全认出来；每一节、每一页、整份顺着 `next` 都读得到底、不重不漏。给人看：`cargo run --example probe -- local`（每份文件的格式、编码、单元数）、`cargo run --example dump -- <文件>`（元数据、目录、每个单元的位置和开头）。
 
 ## 6. Mac 专属
 

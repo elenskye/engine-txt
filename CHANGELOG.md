@@ -2,6 +2,24 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.3.2（2026-11-29）
+
+纯文本小说的章回目录（`docs/design.md` §3.1）。
+
+- txt 认单独一行的章回标题：「第X回」「第X章」（汉字数、逐位写的「一一九」、阿拉伯数字、全角数字）、卷节部篇、「卷一」、「Chapter N」「CHAPTER IV.」「Book the First」「Part II」、楔子和尾声这类；书前目录、行首像标题的正文、紧挨着重复的标题、编号接不上的不算。整份认出 3 个以上带编号的才算有目录。
+- 认出来的：`Document::outline` 有了章回，标题是 `Heading` 单元，所有单元的位置从 `Lines` 换成 `Section`（章回路径、本节第几段、行号，和 Markdown 一样）；`Meta::outline_guessed` 为真。认不出的 txt 一点不变。
+- `txt_outline` 列章回（写「按章回标题认的」，第一个章回前面几行另说一句）；`txt_read`、`txt_find` 的 `section` 也能写「第3回」「chapter 3」；`txt_find` 的位置带上章回；`txt_info` 写章回数，`data` 多了 `outline_guessed`。
+- 核对：两版《红楼梦》五种编码都是 120 回、每一回都能按「第N回」读到；Gutenberg 的《白鲸》《双城记》《傲慢与偏见》《爱丽丝漫游奇境》章数都对，书前目录没混进来；chardet 的 26 份照旧没有目录。
+
+### App 升级要改什么
+
+- 新字段 `Meta::outline_guessed`：自己拼 `Meta { … }` 的要加上（一般用 `..Meta::default()`）。
+- 认出章回的 txt，单元的 `loc` 是 `Loc::Section`，不再是 `Loc::Lines`；只按 `Lines` 取行号的要把 `Section` 的 `first`、`last` 也算上。
+
+```toml
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.2" }
+```
+
 ## v0.3.1（2026-11-29）
 
 只整理文档，代码、公共接口、工具清单都没变（版本号以外）。

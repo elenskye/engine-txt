@@ -72,7 +72,8 @@ fn check_units(s: &Sample, doc: &engine_txt::Document) {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut prev_last = 0;
     for u in &doc.units {
-        let Loc::Lines { first, last } = u.loc else {
+        // 认出章回的（`chapters*.txt`）位置是章回 + 第几段 + 行号
+        let (Loc::Lines { first, last } | Loc::Section { first, last, .. }) = u.loc else {
             panic!("{} 的位置不是行号", s.name)
         };
         assert!(first >= prev_last && first <= last, "{} 的行号乱了", s.name);
@@ -244,5 +245,117 @@ fn rtf_elsewhere_or_broken() {
         );
     } else {
         assert_eq!(err.unwrap_err().to_string(), "RTF 只在 macOS 上能读。");
+    }
+}
+
+#[test]
+fn chapter_outlines_in_samples() {
+    use engine_txt::{OutlineItem, Span, UnitKind};
+    fn flat(items: &[OutlineItem], out: &mut Vec<(u8, String)>) {
+        for i in items {
+            out.push((i.level, i.title.clone()));
+            flat(&i.children, out);
+        }
+    }
+    let all = samples::generate();
+    let get = |name: &str| read(all.iter().find(|s| s.name == name).unwrap()).unwrap();
+    let zh = get("chapters.txt");
+    assert!(zh.meta.outline_guessed);
+    let mut got = vec![];
+    flat(&zh.outline, &mut got);
+    let want: Vec<(u8, String)> = [
+        (1, "楔子"),
+        (1, "卷一 春"),
+        (2, "第一回 河水涨了 石桥上的人"),
+        (2, "第二回 卖茶的老李 洗衣的阿婆"),
+        (1, "卷二 夏"),
+        (2, "第三回 北边来的风 南边去的船"),
+    ]
+    .into_iter()
+    .map(|(l, t)| (l, t.to_string()))
+    .collect();
+    assert_eq!(got, want);
+    // 书前目录、行首像标题的正文、紧挨着重复的前一个标题都还是正文
+    let headings = zh
+        .units
+        .iter()
+        .filter(|u| matches!(u.kind, UnitKind::Heading { .. }))
+        .count();
+    assert_eq!(headings, 6);
+    assert!(
+        zh.units
+            .iter()
+            .any(|u| u.text.ends_with("第三回中说的那条船，这里先不提。")
+                && u.kind == UnitKind::Paragraph)
+    );
+    // 标题下面的分隔线单独一段，在那一回里
+    let rule = zh
+        .units
+        .iter()
+        .find(|u| u.text.starts_with("------"))
+        .unwrap();
+    assert_eq!(
+        rule.loc,
+        Loc::Section {
+            path: vec!["卷一 春".into(), "第一回 河水涨了 石桥上的人".into()],
+            paragraph: 1,
+            first: 18,
+            last: 18
+        }
+    );
+    // 按章回号、目录序号、标题读，读到的是同一回
+    for section in [
+        "第3回",
+        "第三回",
+        "3.1",
+        "第三回 北边来的风 南边去的船",
+        "卷二 夏 › 第三回　北边来的风　南边去的船",
+    ] {
+        let e = zh.read(Some(&Span::section(section)), 2000).unwrap();
+        assert!(
+            e.text.starts_with("〔第 31 行〕\n第三回"),
+            "{section}：{}",
+            e.text
+        );
+        assert!(e.text.ends_with("船往南边去了。"), "{section}");
+    }
+    assert_eq!(
+        zh.read(Some(&Span::section("第9回")), 2000)
+            .unwrap_err()
+            .kind(),
+        "bad_range"
+    );
+
+    let en = get("chapters-en.txt");
+    let mut got = vec![];
+    flat(&en.outline, &mut got);
+    let titles: Vec<&str> = got.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "PART ONE",
+            "CHAPTER I. The Boats",
+            "CHAPTER II. The Wind",
+            "PART TWO",
+            "CHAPTER III. The Market",
+            "Epilogue"
+        ]
+    );
+    assert_eq!(
+        got.iter().map(|(l, _)| *l).collect::<Vec<_>>(),
+        [1, 2, 2, 1, 2, 2]
+    );
+    let e = en.read(Some(&Span::section("chapter 2")), 2000).unwrap();
+    assert!(e.text.contains("CHAPTER II. The Wind") && e.text.contains("sky was clear"));
+    assert!(!e.text.contains("PART TWO"));
+
+    // 只有一两个「第一章」的照旧没有目录，位置是行号
+    for name in ["utf8.txt", "big5.txt", "novel.txt"] {
+        let d = get(name);
+        assert!(d.outline.is_empty() && !d.meta.outline_guessed, "{name}");
+        assert!(
+            d.units.iter().all(|u| matches!(u.loc, Loc::Lines { .. })),
+            "{name}"
+        );
     }
 }

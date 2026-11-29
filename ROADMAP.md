@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.1 完成**（tag `v0.3.1`，2026-11-29）。下一步 **v0.3.2 txt 章回目录**，再 v0.3.3 段落的稳定编号；v0.4.0 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
+现在：**v0.3.2 完成**（tag `v0.3.2`，2026-11-29）。下一步 **v0.3.3 段落的稳定编号**；v0.4.0 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -12,8 +12,8 @@
 | v0.2.0 | txt（猜编码）、Markdown（标题路径、front matter、代码块、表格）、字幕 srt / vtt、RTF（Mac，借 `textutil`）；HTML 交给 engine-web；`txt_info`、`txt_outline`、`txt_read`、`txt_find`；工具包和命令行 | engine-txt | 完成（tag `v0.2.0`） |
 | v0.3.0 | EPUB（从 Pith concept-engine 搬，和 Pith 逐块一致）；按纸书页码读和找；加密的报 `drm`；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来；编码识别搬进 engine-core | engine-txt | 完成（tag `v0.3.0`） |
 | v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
-| **v0.3.2** | txt 小说的章回目录 | engine-txt | 下一步 |
-| v0.3.3 | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 计划 |
+| v0.3.2 | txt 小说的章回目录 | engine-txt | 完成（tag `v0.3.2`） |
+| **v0.3.3** | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 下一步 |
 | v0.4.0 | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、Obsidian 写法、注释配对和页码跨度、书的全部标识 | Pith 为主，引擎补接口 | 大纲 |
 | v0.5.0 | 接 Pomelo（排在 Pomelo 接 engine-web 之后） | 同上 | 大纲 |
 | v0.6.0 | 接 Peck（排在 Peck 接 engine-web 之后）；引擎补照原编码写回、正则 | 同上 | 大纲 |
@@ -24,9 +24,9 @@
 - Pomelo、Peck 谁先轮到谁先接，版本号照实际的先后排。
 - 不排的候选：缓存（同一份文件反复调用不重读，影响小）、MOBI / AZW3 / FB2、EPUB 的插图和封面。有人要再说。
 
-## v0.3.2 txt 章回目录（补丁）
+## v0.3.2 txt 章回目录（补丁，完成）
 
-纯文本小说也能用 `txt_outline` 看目录、用 `section` 按章读。
+纯文本小说也能用 `txt_outline` 看目录、用 `section` 按章读。下面是开工前的计划；做出来的规则见 `docs/design.md` §3.1，结果见「做完的版本」。
 
 - **认什么**：单独成段、只有一行的标题。
   - 「第X回」「第X章」，也认节、卷、部、篇、集，后面可以跟回目。X 可以是汉字数（含「两」「〇」「零」，和 Gutenberg 版那样逐位写的「一一九」「一二零」）、阿拉伯数字、全角数字。
@@ -130,6 +130,7 @@ Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 
   4. EPUB 的读和找（`9386766`，`decisions/0008`）；
   5. Pomelo 的 Markdown 写法（`9e6bd76`，`decisions/0009`，`docs/compare-markdown.md`）；
   6. 真实文件与收尾（`b8d5f8a`）：站主手头没有带纸书页码的中文书、带版权保护的书，照站主的建议自己造（两本加了页码表的中文书、几种 DRM 在 `META-INF/` 里的样子）。
+- **v0.3.2**（2026-11-29，补丁）：txt 的章回目录（`src/chapters.rs`，设计稿 §3.1）。两版《红楼梦》五种编码都认出 120 回、每一回都能按「第N回」读到；站主让从网上抓的四本 Gutenberg 英文书（《白鲸》135 章加尾声、《双城记》3 卷 45 章、《傲慢与偏见》61 章、《爱丽丝漫游奇境》12 章）章数都对，书前目录没混进来。比计划多认的：标题下面紧跟分隔线、和上下文粘在一行（Gutenberg 版《红楼梦》有三回）、两行的标题（「CHAPTER I.」下一行是章名）、「卷一」、楔子和尾声这类。
 - **v0.3.1**（2026-11-29，补丁）：只动文档。设计稿重排（三家旧读法并进 §0，接口写成现在的样子，样本改成表），依赖表、规则里过时的说法改掉；写了能力对比 `docs/txt-capabilities.md`。
 
 ## 用户验收清单
@@ -141,6 +142,11 @@ Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 
   - `./target/release/engine-txt call txt_read '{"file":"local/txt/novels/hongloumeng-web.gbk-crlf.txt","lines":"1058-1070"}'`：「（本章完）」和第 6 回的标题各占一段。
   - `./target/release/engine-txt call txt_find '{"file":"local/txt/novels/hongloumeng-gutenberg.big5.txt","query":"刘姥姥","max_hits":5}'`：简体找繁体，交回行号和前后文。
   - `./target/release/engine-txt call txt_outline '{"file":"local/md/vue-zh-reactivity.md"}'`，再挑一个目录序号用 `txt_read` 的 `section` 读。
+- [ ] v0.3.2：txt 小说的章回目录：
+  - `./target/release/engine-txt call txt_outline '{"file":"local/txt/novels/hongloumeng-web.gbk-crlf.txt"}'`：120 回，回目对；
+  - `./target/release/engine-txt call txt_read '{"file":"local/txt/novels/hongloumeng-gutenberg-24264.txt","section":"第31回"}'`：从「第三十一回 撕扇子作千金一笑」读起；
+  - `./target/release/engine-txt call txt_outline '{"file":"local/txt/novels/tale-of-two-cities-gutenberg-98.txt","depth":1}'`：三卷，书前目录不在里面；
+  - 有自己的 txt 小说（网上下的那种）就拖进 `local/txt/novels/` 跑一遍 `txt_outline`，看章回认得全不全、有没有把正文认成标题。
 - [ ] v0.3.0：
   - `./target/release/engine-txt call txt_read '{"file":"local/epub/动物农场（加了页码表）.epub","pages":"22-23"}'`：从第二章第 5 段的第 29 个字起（第 22 页在段中间开始），段中间换页的地方插「〔第 23 页〕」，读起来顺。页码是造的，看的是截得对不对、标记读得顺不顺。
   - `./target/release/engine-txt call txt_find '{"file":"local/epub/动物农场（加了页码表）.epub","query":"那么，我还可不可以在我的鬃毛上扎缎带"}'`：交回「第二章，第 6 段，第 22 页」。

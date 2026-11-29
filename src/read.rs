@@ -564,7 +564,7 @@ impl Document {
         })
     }
 
-    /// 标题路径（可以只写后几级）或目录序号 → 标题单元的下标和层级。
+    /// 标题路径（可以只写后几级）、目录序号或章回号（「第3回」「chapter 3」）→ 标题单元的下标和层级。
     fn find_heading(&self, s: &str) -> Option<(usize, u8)> {
         let s = s.trim();
         let heading_at = |first: u32| {
@@ -589,33 +589,53 @@ impl Document {
             let it = item?;
             return heading_at(line_span(&it.loc)?.0).map(|i| (i, it.level));
         }
+        // 比的时候不分大小写，连着的空白（含全角空格）算一个
+        let norm = |p: &str| {
+            p.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
         let want: Vec<String> = s
             .split(['›', '>', '/'])
-            .map(|p| p.trim().to_lowercase())
+            .map(norm)
             .filter(|p| !p.is_empty())
             .collect();
         if want.is_empty() {
             return None;
         }
-        let matches = |full: bool| {
+        let headings = || {
             self.units
                 .iter()
                 .enumerate()
-                .find_map(|(i, u)| match (&u.kind, &u.loc) {
+                .filter_map(|(i, u)| match (&u.kind, &u.loc) {
                     (UnitKind::Heading { level }, Loc::Section { path, .. }) => {
-                        let path: Vec<String> =
-                            path.iter().map(|p| p.trim().to_lowercase()).collect();
-                        let ok = if full {
-                            path == want
-                        } else {
-                            path.ends_with(&want)
-                        };
-                        ok.then_some((i, *level))
+                        Some((i, *level, path))
                     }
                     _ => None,
                 })
         };
-        matches(true).or_else(|| matches(false))
+        let matches = |full: bool| {
+            headings().find_map(|(i, level, path)| {
+                let path: Vec<String> = path.iter().map(|p| norm(p)).collect();
+                let ok = if full {
+                    path == want
+                } else {
+                    path.ends_with(&want)
+                };
+                ok.then_some((i, level))
+            })
+        };
+        // 「第3回」「chapter 3」：和标题的章回号比（「第三回 托内兄如海荐西宾」「CHAPTER III.」）
+        let numbered = || {
+            let q = crate::chapters::marker(want.last()?, true)?;
+            q.number?;
+            headings().find_map(|(i, level, path)| {
+                let m = crate::chapters::marker(path.last()?, true)?;
+                (m.kind == q.kind && m.number == q.number).then_some((i, level))
+            })
+        };
+        matches(true).or_else(|| matches(false)).or_else(numbered)
     }
 }
 
