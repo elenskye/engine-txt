@@ -15,7 +15,8 @@ v0.3.3 已发。下一步 **v0.4.0：接 Pith，并进 Pith 1.3.0**（和 engine
 - **v0.3.2**（`dd5e470`，tag `v0.3.2`）：txt 章回目录（`src/chapters.rs`，设计稿 §3.1）。认「第X回」「第X章」「卷一」「Chapter N」「Book the First」、楔子和尾声这类；书前目录、行首像标题的正文、重复的标题、编号接不上的不算。标题单独成单元，位置换成 `Section`；`Meta::outline_guessed`；`section` 能写「第3回」「chapter 3」。
 - **英文样本**（站主让从网上抓）：Gutenberg 的《白鲸》《双城记》《傲慢与偏见》《爱丽丝漫游奇境》，aleph.pglaf.org 镜像，放 `local/txt/novels/`，记进 `local/SOURCES.md`。
 - **engine-core v0.5.0**（在 engine-core 仓库，`ce9d88e`，tag `v0.5.0`，站主已推）：`stable_id::{normalized, of, assign}`。
-- **v0.3.3**（`fd05989` 开发，本轮最后一笔改钉 tag）：`Unit::key`；`txt_read` 的 `data.keys`、`txt_find` 的 `data.hits[].key`，给模型的文字不变；钉 engine-core `v0.5.0`。
+- **准则同步**：总仓库另一个会话定了「引擎都只在本机开发，不用云端」（总仓库 `decisions/0014`），同步进了 `CLAUDE.md`「二」「四」（去掉云端 Claude 的分工和云端分支）；照 GUIDE 的规矩带在本仓库的下一笔提交里（`d0d7778`）。
+- **v0.3.3**（`fd05989` 开发，`d0d7778` 改钉 tag）：`Unit::key`；`txt_read` 的 `data.keys`、`txt_find` 的 `data.hits[].key`，给模型的文字不变；钉 engine-core `v0.5.0`。
 
 ## 测试
 
