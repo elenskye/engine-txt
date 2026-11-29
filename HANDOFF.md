@@ -1,33 +1,38 @@
 # HANDOFF
 
-更新：2026-11-29 · v0.3.1 发版（tag `v0.3.1`）· 本机 Claude Code
+更新：2026-11-29 · v0.3.1 之后排计划（只动文档，没发版）· 本机 Claude Code
 
 > 准则（2026-11-28）：「五」有「花钱的规矩」（总仓库 `docs/decisions/0011`）和「清理」（`./scripts/clean.sh`，`0013`）；「三」有「引擎带的大文件」（`0012`）；「二」末尾「改用到的引擎」（`0009`）。本引擎没有付费调用、没有大文件。`Cargo.toml` 钉 engine-core 的 git tag `v0.4.1`（已推，没有本机路径的 `[patch]`）。
 
 ## 现在在哪
 
-v0.3.1 是补丁版，只动文档，代码和接口和 v0.3.0 一样。下一步 v0.4.0 接第一个 App，开工前问站主先接哪家。要先看 `docs/txt-capabilities.md`「四」：Pith 的计划（`ROADMAP.md`、`decisions/0034`）写着 1.3.0 的文本导入「不等 engine-txt，先在 Pith 里写独立的 crate」，而 engine-txt 现在已经交得出 1.3.0 要的大部分东西。
+v0.3.1 已发。站主 2026-11-29 排了之后的版本（`docs/decisions/0010`，版本表和做法在 `ROADMAP.md`）：
+
+1. **v0.3.2 txt 章回目录**（下一步，补丁）；
+2. v0.3.3 段落的稳定编号（补丁；算法放进 engine-core，出 v0.5.0）；
+3. v0.4.0 接 Pith：并进 Pith 1.3.0，和 engine-web 同一版，Pith 不再自己写独立的 crate；
+4. v0.5.0 接 Pomelo、v0.6.0 接 Peck：两家都排在各自接 engine-web 之后。
 
 ## 本轮做了什么
 
-- `docs/design.md` 重排（244 → 199 行）：
-  - 三家原来的读法和搬法并进 §0（原 §0、§5）；
-  - Rust 接口写成现在的样子（v0.3 加的字段并进原来的类型）；
-  - 编码识别的顺序指到 engine-core 设计稿 §8，这里只留来由；
-  - 样本和真实文件改成两张表（§5）。节号 §3.x 不变，代码注释里指 §5、§6 的两处改了。
-- 新加 `docs/txt-capabilities.md`：别家 Harness（Claude Code、Codex、Gemini CLI 等）怎么读文字文件，三家 App 现在有什么、以后要什么，engine-txt 能做到什么、还缺什么，之后怎么开发。来源在文末。
-- 过时的说法改掉：
-  - `THIRD_PARTY.md`：engine-core 是 `v0.4.1`；`rust-version` 已是 1.88；
-  - `CLAUDE.md`「六」：依赖不再是「候选」，DRM 加上正文像密文的那条，`local/` 的目录，文档表加上 `compare-*.md` 和 `txt-capabilities.md`；
-  - `docs/toolkit.md`、`docs/compare-markdown.md` 里的版本流水账。
-- README、ROADMAP、CHANGELOG 写上 v0.3.1。
-- 版本号 0.3.1：`Cargo.toml`、`Cargo.lock`、`src/lib.rs` 的版本测试。
-- 总仓库（`personal-engine-studio`）的 `ROADMAP.md`、`README.md` 里 engine-txt 的状态从 v0.2 改成 v0.3.1，另一笔 commit。
+只排计划，没写代码：
+
+- 新加 `docs/decisions/0010-plan-after-031.md`：站主定了什么、为什么、没选的。
+- `ROADMAP.md`：
+  - 版本表加 v0.3.2、v0.3.3，v0.4.0–v0.6.0 写上接哪家、排在哪、引擎补什么；
+  - 每版一节写清做法和核对标准。v0.3.2 的标准是对着两版《红楼梦》数出来的：Gutenberg 版行首像「第X回」的 123 行 = 120 回 + 2 句正文 + 1 个重复的标题；网上版是 `[(第N章 …)]`，120 个。
+- `docs/txt-capabilities.md`「四」：写上站主定的，版本指到 `ROADMAP.md`。工作区里原来就有一处没提交的改动（删了「简短结果」那两行和第 7 条里的那一项），照现状一起提交了。
+- `README.md` 的「现在」一句。
+- 总仓库 `ROADMAP.md`（另一笔 commit）：
+  - 总览里 engine-core、engine-web、engine-txt 三行的下一步；
+  - 「各 App 的接入顺序」三家都加上 engine-txt，Pith 的 engine-web 提到 1.3.0；
+  - engine-core 版本表加 v0.5.0（大纲），engine-web 的 v0.7.0 写上并进 Pith 1.3.0；
+  - 「等站主」加一条：开 Pith 1.3.0 时提醒改 Pith 的计划。
+- Pith 仓库没动：站主定等 Pith 1.3.0 开工时由 Pith 的会话改它自己计划里的三处。
 
 ## 测试
 
-- `./scripts/check.sh`：**通过**（fmt、`cargo test`、clippy `-D warnings`，带不带 `samples` 两组）。
-- 真实文件那几组没重跑：这一版代码没变，v0.3.0 的结果照旧（见 `ROADMAP.md`「做完的版本」和 git 里 v0.3.0 的 HANDOFF）。
+- `./scripts/check.sh`：**通过**（这一轮只改文档）。
 
 ## 未完成与已知问题
 
@@ -38,15 +43,16 @@ v0.3.1 是补丁版，只动文档，代码和接口和 v0.3.0 一样。下一�
 
 ## 等站主
 
-1. **push**：本仓库的 `main` 和 tag `v0.3.0`、`v0.3.1`：
+1. **push**：本仓库的 `main` 和 tag `v0.3.0`、`v0.3.1`（总仓库不推）：
 
    ```bash
    cd ~/Documents/GitHub/personal-engine-studio/engine-txt && git push origin main && git push origin v0.3.0 v0.3.1
    ```
 
 2. **验收**（不挡开发）：`ROADMAP.md`「用户验收清单」。
-3. 开 v0.4.0 前定**先接哪家 App**，以及 `docs/txt-capabilities.md`「四」里的引擎候选做不做、并进哪一版。
+3. **开 Pith 1.3.0 时**提醒 Pith 的会话，先改它计划里「engine-txt 不等，先写独立的 crate」那三处：`ROADMAP.md`、`docs/requirements.md` 第 58 行、`docs/decisions/0034` 第 64 行。
+4. 有英文 txt 小说的话放进 `local/txt/novels/`，v0.3.2 拿来核对「Chapter N」；没有就用造的样本。
 
 ## 下一轮
 
-站主定了先接哪家，就在那个 App 的仓库开 v0.4.0（程度问站主），引擎这边按需补接口（补了就是 engine-txt 的补丁号或次版本号）。建议的先后和理由见 `docs/txt-capabilities.md`「四」。
+站主说开工就做 **v0.3.2**（补丁，不分 Phase，做完就发）。做法和核对标准见 `ROADMAP.md`「v0.3.2」。开工照 `CLAUDE.md`「五」：先读设计稿 §3.1 和 `src/` 里 txt 的分段（`docs/decisions/0005`）。然后做 v0.3.3：engine-core 先出 v0.5.0，engine-core 推上去以后 engine-txt 才能钉 tag、打 `v0.3.3`。

@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.1 完成**（tag `v0.3.1`，2026-11-29）。下一步 v0.4.0 接第一个 App，**先接哪家开工前问站主**。引擎自己还缺什么、候选怎么排见 `docs/txt-capabilities.md`，做不做、哪一版做由站主定。
+现在：**v0.3.1 完成**（tag `v0.3.1`，2026-11-29）。下一步 **v0.3.2 txt 章回目录**，再 v0.3.3 段落的稳定编号；v0.4.0 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -12,12 +12,111 @@
 | v0.2.0 | txt（猜编码）、Markdown（标题路径、front matter、代码块、表格）、字幕 srt / vtt、RTF（Mac，借 `textutil`）；HTML 交给 engine-web；`txt_info`、`txt_outline`、`txt_read`、`txt_find`；工具包和命令行 | engine-txt | 完成（tag `v0.2.0`） |
 | v0.3.0 | EPUB（从 Pith concept-engine 搬，和 Pith 逐块一致）；按纸书页码读和找；加密的报 `drm`；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来；编码识别搬进 engine-core | engine-txt | 完成（tag `v0.3.0`） |
 | v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
-| v0.4.0 | 接第一个 App（建议 Pith：替掉 concept-engine 的 `epub`、`markup`，能逐块对出不变） | 那个 App 为主，引擎补接口 | 大纲 |
-| v0.5.0 | 接第二个 App（建议 Pomelo：`youzi/files.rs` 的 `decode`、Markdown 切节、标签和柚子链接；知识库收不收 EPUB、GBK txt 接入时问站主） | 同上 | 大纲 |
-| v0.6.0 | 接第三个 App（建议 Peck：读文件工具的非 UTF-8 文字，要不要读 EPUB 接入时问站主） | 同上 | 大纲 |
+| **v0.3.2** | txt 小说的章回目录 | engine-txt | 下一步 |
+| v0.3.3 | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 计划 |
+| v0.4.0 | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、Obsidian 写法、注释配对和页码跨度、书的全部标识 | Pith 为主，引擎补接口 | 大纲 |
+| v0.5.0 | 接 Pomelo（排在 Pomelo 接 engine-web 之后） | 同上 | 大纲 |
+| v0.6.0 | 接 Peck（排在 Peck 接 engine-web 之后）；引擎补照原编码写回、正则 | 同上 | 大纲 |
 | v1.0.0 | 完成体：冻结接口和工具清单，三家钉 v1.0.0 回归 | 全部 | 大纲 |
 
-App 那边每次接入是它自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎。
+- v0.3.2、v0.3.3 是站主定的补丁号：不分 Phase，做完就发。
+- App 那边每次接入是它自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎，两个刚好同时要接就并进同一版（Pith 1.3.0 就是）。
+- Pomelo、Peck 谁先轮到谁先接，版本号照实际的先后排。
+- 不排的候选：缓存（同一份文件反复调用不重读，影响小）、MOBI / AZW3 / FB2、EPUB 的插图和封面。有人要再说。
+
+## v0.3.2 txt 章回目录（补丁）
+
+纯文本小说也能用 `txt_outline` 看目录、用 `section` 按章读。
+
+- **认什么**：单独成段、只有一行的标题。
+  - 「第X回」「第X章」，也认节、卷、部、篇、集，后面可以跟回目。X 可以是汉字数（含「两」「〇」「零」，和 Gutenberg 版那样逐位写的「一一九」「一二零」）、阿拉伯数字、全角数字。
+  - 外面套括号的：网上版《红楼梦》写成 `[(第1章  甄士隐梦幻识通灵 贾雨村风尘怀闺秀)]`。
+  - 英文的「Chapter 12」「CHAPTER IV」「Chapter One」。
+  - 层级：卷、部、篇在上，回、章在下，节再往下。
+- **不认什么**（正文里的句子）：
+  - 太长（暂定 40 字以上）或带句中标点（，。！？；：、）。两版都有行首就是「第四回中既将薛家母子……」的句子，Gutenberg 版还有「第二回了．你怎么嘗不出來？」。
+  - 编号前后接不上的（同一级大致递增，跳太多不算）；整份认出不到 3 个，当没有目录。
+  - 同一个标题紧挨着重复的只算一个：Gutenberg 版第四十五回的标题隔三行写了两遍。
+  - 书前目录：开头一串紧挨着、中间没有正文的标题，不当章。
+- **交出来的**：
+  - `txt_outline` 列章回，并写明是「按章回标题认的」（像编码写「猜的」）；
+  - `txt_read` 的 `section` 按章读，`next` 接着读；
+  - 认出章回的 txt，位置写成 `Section`（章回名、第几段、行号，和 Markdown 一样），认不出的照旧 `Lines`；
+  - 第一个章回前面的字（版权页、序）单独算一节。
+- **核对**：
+  - `local/txt/novels` 两版《红楼梦》都认出 120 回，同一版的各种编码目录一样：网上版有 UTF-8、GBK CRLF 两份，Gutenberg 版有 UTF-8、Big5、UTF-16 三份。
+  - Gutenberg 版行首像「第X回」的一共 123 行，多出来的是 2 句正文和 1 个重复的标题，都不算。
+  - 挑几回用 `section` 读，开头、结尾都对。
+  - 「Chapter N」用造的样本核对；站主手上有英文 txt 小说，放进 `local/txt/novels/` 再跑一遍。
+  - 没有章回的 txt（`local/txt/chardet` 那些）目录照旧是空的。
+- 文档：设计稿 §3.1 写怎么认；`samples` 加章回小说的样本。
+
+## v0.3.3 段落的稳定编号（补丁，带 engine-core v0.5.0）
+
+每个单元一个按内容算的短编号：文件别处改了，重读以后这一段的编号不变。
+
+- **engine-core v0.5.0**：次版本，只加不改，照「改用到的引擎」做。加一个函数，给一份文件的单元依次算编号。
+  - 先统一字：用一套单独写死的归一化，只统一空白、全角半角。不借 find 的归一化，因为 find 以后还会改，一改编号就全变了。
+  - 再算哈希：用写死的算法，不用 Rust 标准库的 `DefaultHasher`（它换个 Rust 版本就可能变）。取 40 位，写成 8 个字母和数字，去掉容易看混的那几个。
+  - 一份文件里同样的字出现几次（每回末尾的「（本章完）」），或者不同的字撞了号，照先后加 `-2`、`-3`。
+  - 只看这一段自己的字：别处增、删、改、挪，这一段编号不变；这一段自己改了，编号就变，App 再按内容去找（Pith 有 `reanchor`）。
+  - 测试写死几组字和编号。编号给出去就不能变，谁改了算法，测试就过不了。
+  - engine-web 以后用同一个函数，什么时候接到时在它那边排。已经钉 v0.4.1 的引擎（engine-pdf 等）不受影响。
+- **engine-txt**：
+  - `Unit` 加一个字段（暂名 `key`），所有格式都有。EPUB 原来的「书脊项:块」id 照旧留着。
+  - `txt_read`、`txt_find` 的结果里带上编号，但不插进正文，不多占 token。
+  - 钉 engine-core v0.5.0。
+- **核对**：
+  - 同一份文件改一段、插一段、删一段、挪一章，再换编码、换换行，重读以后没动过的段编号都不变。
+  - 两版《红楼梦》、几本 EPUB、Markdown 笔记各跑一遍，数一数撞号的有多少。
+- **先后**：
+  1. engine-core 先提交、打 tag `v0.5.0`；engine-txt 开发时在 `Cargo.toml` 用 `[patch]` 指本机路径。
+  2. 站主把 engine-core 推上 GitHub。
+  3. engine-txt 改回钉 tag，再打 `v0.3.3`。
+
+## v0.4.0 接 Pith（Pith 1.3.0「进知识库的路」，和 engine-web 同一版）
+
+Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 的 `ROADMAP.md`，程度照 Pith 的规矩。
+
+- **Pith 那边先改计划**：开工时 Pith 的会话先改它自己的三处（站主定，`decisions/0010`）：
+  - `ROADMAP.md`「engine-excel、engine-txt 不等」那句；
+  - `docs/requirements.md` 第 58 行；
+  - `docs/decisions/0034` 第 64 行。
+- **换掉的**：
+  - `research/content.rs` 读 txt 的解码（Big5 不再乱码）；
+  - `agent/extract.rs` 对话附件里的 txt、Markdown（不再一律当 UTF-8）；
+  - concept-engine 的 `epub`、`markup`：用现成的对照程序逐块对出不变，再删；
+  - 知识库按空行切块，换成引擎的切块。
+- **新加的**：
+  - 本机的文本文件夹、Obsidian 的 Markdown 种进知识库；
+  - Flomo 的官方导出好像是 HTML，接入时核对，是的话走 engine-web。
+- **留在 Pith 的**：段落角色、Glasgow 段落号、中英对齐。
+- **引擎补的**（跟着这一版发）：
+  - 切块：`Document::chunks(最多几字)`，每块带起止位置，块多大由 App 定；
+  - Obsidian 写法：`%%注释%%`、`^块编号`、`[[笔记#小标题]]`、`[[笔记#^块]]`，front matter 里的 `tags`、`aliases` 列表；
+  - 注释配对、页码跨度（「110–111」）、书的全部标识（ISBN），Pith 的 `text.rs` 就能少一截。
+
+## v0.5.0 接 Pomelo（排在 Pomelo 接 engine-web 之后）
+
+- **换掉的**：
+  - `youzi/files.rs` 的 `decode`：GBK、Big5 不再拒收；
+  - `split_text`（`#` 开新节、每 6000 字硬切），换成引擎的节和切块；
+  - 标签和柚子链接：v0.3.0 照 Pomelo 的规则写的，接入时逐个对照再换。
+- **多出来的**：文本引用有了位置（节、段、行），点开能跳到那一段。
+- **要守住的**：
+  - 收哪些格式；
+  - 知识库的目录、按段读、按字找；
+  - 出处写成「文件名 · 第 3 页」。
+- **接入时问站主**：知识库收不收 EPUB、字幕、GBK 的 txt。
+- `pomelo_text` 改文件时保留原编码，这一版不动。v0.6.0 的写回做好后，到 v1.0 回归时再换。
+
+## v0.6.0 接 Peck（排在 Peck 接 engine-web 之后）
+
+- **换掉的**：`read_file` 读文字的那一路换成 `txt_read`，GBK 不再乱码，UTF-16 也不再当二进制拒收。要不要读 EPUB，接入时问站主。
+- **引擎补的**：
+  - 照原编码、原换行写回：engine-core 加一个函数，又是一个次版本。引擎仍然只交字节、不碰文件，Peck 改 GBK 文件时用；
+  - 正则找：`txt_find` 加一个选项。
+- 到 v1.0 回归时，Pomelo 的 `pomelo_text` 也换成这个写回。
 
 ## 做完的版本
 

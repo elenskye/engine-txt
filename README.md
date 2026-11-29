@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的纯文本引擎（Rust 库）：读 txt（猜编码，GBK、Big5 不乱码）、Markdown（Pomelo 见字如面的写法）、EPUB、RTF、字幕 srt / vtt，交回带位置的文字、目录和元数据，并提供统一的 `txt_find`。只读不写；本机的 HTML 文件交给 engine-web。
 
-> 现在是 **v0.3.1**（tag `v0.3.1`）。下一步 v0.4.0 接第一个 App。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
+> 现在是 **v0.3.1**（tag `v0.3.1`）。下一步 v0.3.2 txt 章回目录、v0.3.3 段落的稳定编号，v0.4.0 起逐个接 App（先 Pith 1.3.0）。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
 
 ## 能做什么
 
