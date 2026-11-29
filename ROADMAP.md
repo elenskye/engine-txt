@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.2 完成**（tag `v0.3.2`，2026-11-29）。下一步 **v0.3.3 段落的稳定编号**；v0.4.0 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
+现在：**v0.3.3 完成**（tag `v0.3.3`，2026-11-29）。下一步 **v0.4.0** 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -13,8 +13,8 @@
 | v0.3.0 | EPUB（从 Pith concept-engine 搬，和 Pith 逐块一致）；按纸书页码读和找；加密的报 `drm`；Markdown 以 Pomelo 见字如面的写法为准，标签和链接单独交出来；编码识别搬进 engine-core | engine-txt | 完成（tag `v0.3.0`） |
 | v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
 | v0.3.2 | txt 小说的章回目录 | engine-txt | 完成（tag `v0.3.2`） |
-| **v0.3.3** | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 下一步 |
-| v0.4.0 | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、Obsidian 写法、注释配对和页码跨度、书的全部标识 | Pith 为主，引擎补接口 | 大纲 |
+| v0.3.3 | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 完成（tag `v0.3.3`；engine-core tag `v0.5.0`） |
+| **v0.4.0** | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、Obsidian 写法、注释配对和页码跨度、书的全部标识 | Pith 为主，引擎补接口 | 大纲 |
 | v0.5.0 | 接 Pomelo（排在 Pomelo 接 engine-web 之后） | 同上 | 大纲 |
 | v0.6.0 | 接 Peck（排在 Peck 接 engine-web 之后）；引擎补照原编码写回、正则 | 同上 | 大纲 |
 | v1.0.0 | 完成体：冻结接口和工具清单，三家钉 v1.0.0 回归 | 全部 | 大纲 |
@@ -51,9 +51,9 @@
   - 没有章回的 txt（`local/txt/chardet` 那些）目录照旧是空的。
 - 文档：设计稿 §3.1 写怎么认；`samples` 加章回小说的样本。
 
-## v0.3.3 段落的稳定编号（补丁，带 engine-core v0.5.0）
+## v0.3.3 段落的稳定编号（补丁，带 engine-core v0.5.0，完成）
 
-每个单元一个按内容算的短编号：文件别处改了，重读以后这一段的编号不变。
+每个单元一个按内容算的短编号：文件别处改了，重读以后这一段的编号不变。下面是开工前的计划；做出来的样子见 `docs/design.md` §4 和 engine-core 设计稿 §11，结果见「做完的版本」。
 
 - **engine-core v0.5.0**：次版本，只加不改，照「改用到的引擎」做。加一个函数，给一份文件的单元依次算编号。
   - 先统一字：用一套单独写死的归一化，只统一空白、全角半角。不借 find 的归一化，因为 find 以后还会改，一改编号就全变了。
@@ -130,6 +130,7 @@ Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 
   4. EPUB 的读和找（`9386766`，`decisions/0008`）；
   5. Pomelo 的 Markdown 写法（`9e6bd76`，`decisions/0009`，`docs/compare-markdown.md`）；
   6. 真实文件与收尾（`b8d5f8a`）：站主手头没有带纸书页码的中文书、带版权保护的书，照站主的建议自己造（两本加了页码表的中文书、几种 DRM 在 `META-INF/` 里的样子）。
+- **v0.3.3**（2026-11-29，补丁）：段落的稳定编号 `Unit::key`。算法照计划放进 engine-core v0.5.0（`stable_id`，只加不改）：只去空白、全角换半角，FNV-1a + `fmix64` 取 40 位，8 个字母数字。工具只在 `data` 里交。《红楼梦》改一段、插一段、删一段、挪一回之后，只有改了、删了的两段对不上；179 份真实文件、61,666 个单元没有撞号。
 - **v0.3.2**（2026-11-29，补丁）：txt 的章回目录（`src/chapters.rs`，设计稿 §3.1）。两版《红楼梦》五种编码都认出 120 回、每一回都能按「第N回」读到；站主让从网上抓的四本 Gutenberg 英文书（《白鲸》135 章加尾声、《双城记》3 卷 45 章、《傲慢与偏见》61 章、《爱丽丝漫游奇境》12 章）章数都对，书前目录没混进来。比计划多认的：标题下面紧跟分隔线、和上下文粘在一行（Gutenberg 版《红楼梦》有三回）、两行的标题（「CHAPTER I.」下一行是章名）、「卷一」、楔子和尾声这类。
 - **v0.3.1**（2026-11-29，补丁）：只动文档。设计稿重排（三家旧读法并进 §0，接口写成现在的样子，样本改成表），依赖表、规则里过时的说法改掉；写了能力对比 `docs/txt-capabilities.md`。
 

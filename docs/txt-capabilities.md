@@ -79,7 +79,7 @@ Pith 要得最全：编码、Markdown 分节和 Obsidian 写法、EPUB 的块和
 | 正则 | ✗ | 都有 | Peck |
 | 跨文件搜、glob、索引 | — | 都有 | 三家各有 |
 | 给知识库切块（拼成不超过 N 字的块，带起止位置） | ✗（交单元，App 自己拼） | — | Pith、Pomelo（6000 字一块，向量另切 240 token）、Old Timer |
-| 段落的稳定编号（文件别处改了、重读后不变） | ◐ EPUB 有「书脊项:块」；txt、Markdown 只有行号 | 没有 | Pith 改版后重新对位置（`reanchor`）、引用回跳 |
+| 段落的稳定编号（文件别处改了、重读后不变） | ✓ v0.3.3 起，所有格式（engine-core 的 `stable_id`） | 没有 | Pith 改版后重新对位置（`reanchor`）、引用回跳 |
 | 注释正文配对、页码跨度（「110–111」） | ◐ 交注释引用的指向和段内分页点，App 自己配、自己算 | 没有 | Pith `text.rs` |
 | 段落角色、Glasgow 段落号、中英对齐 | — | — | Pith |
 | 书的全部标识（ISBN） | ◐ 只交 `unique-identifier` 指的那一个 | — | Pith 的文献库 |

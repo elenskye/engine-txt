@@ -74,7 +74,7 @@ pub fn open(path: impl AsRef<Path>, opts: &Options) -> Result<Document, Error> {
     let meta = std::fs::metadata(path)?;
     if meta.is_dir() {
         if epub::is_folder(path) {
-            return epub::read_folder(path, opts);
+            return epub::read_folder(path, opts).map(with_keys);
         }
         return Err(Error::NotText);
     }
@@ -95,13 +95,23 @@ pub fn from_bytes(bytes: &[u8], name: Option<&str>, opts: &Options) -> Result<Do
             limit: opts.max_bytes,
         });
     }
-    match detect(name, bytes)? {
+    let doc = match detect(name, bytes)? {
         Format::Text => text::read(bytes, opts),
         Format::Markdown => markdown::read(bytes, opts),
         Format::Subtitles => subtitles::read(bytes, opts),
         Format::Rtf => rtf::read(bytes, opts),
         Format::Epub => epub::read(bytes, opts),
+    }?;
+    Ok(with_keys(doc))
+}
+
+/// 每个单元填上段落的稳定编号（`Unit::key`）。
+fn with_keys(mut doc: Document) -> Document {
+    let keys = engine_core::stable_id::assign(doc.units.iter().map(|u| u.text.as_str()));
+    for (u, k) in doc.units.iter_mut().zip(keys) {
+        u.key = k;
     }
+    doc
 }
 
 #[cfg(test)]
@@ -110,7 +120,7 @@ mod tests {
 
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(VERSION, "0.3.2");
+        assert_eq!(VERSION, "0.3.3");
     }
 
     #[test]

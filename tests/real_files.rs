@@ -396,6 +396,115 @@ fn novels_have_chapter_outlines() {
     );
 }
 
+/// v0.3.3：段落的稳定编号。改一段、插一段、删一段、挪一回，再换编码、换换行，没动过的段编号都不变；
+/// 所有真实文件里数一数撞号的（不同的字、同一个编号）。
+#[test]
+fn stable_keys_survive_edits() {
+    use std::collections::{HashMap, HashSet};
+    let Some(root) = root() else {
+        return eprintln!("没设 ENGINE_TXT_LOCAL，跳过");
+    };
+    let n = "txt/novels/";
+    let Some(web) = open(&root, &format!("{n}hongloumeng-web.txt")) else {
+        return eprintln!("没有 {n}，跳过");
+    };
+    let keys = |d: &Document| d.units.iter().map(|u| u.key.clone()).collect::<Vec<_>>();
+    // 换编码、换行：GBK + CRLF 副本、UTF-16 副本的编号逐个一样
+    let gbk = open(&root, &format!("{n}hongloumeng-web.gbk-crlf.txt")).unwrap();
+    assert_eq!(keys(&web), keys(&gbk));
+    let gut = open(&root, &format!("{n}hongloumeng-gutenberg-24264.txt")).unwrap();
+    let utf16 = open(&root, &format!("{n}hongloumeng-gutenberg.utf16-bom.txt")).unwrap();
+    assert_eq!(keys(&gut), keys(&utf16));
+
+    // 改一段（第 50 回里的一段）、插一段（开头）、删一段（第 80 回里的一段）、把第 3 回挪到最后
+    let text = engine_txt::decode(
+        &std::fs::read(root.join(format!("{n}hongloumeng-web.txt"))).unwrap(),
+        None,
+    )
+    .unwrap()
+    .text;
+    let pick = |chapter: &str| {
+        web.units
+            .iter()
+            .find(|u| {
+                matches!(&u.loc, Loc::Section { path, paragraph, .. } if *paragraph == 5 && path[0].starts_with(chapter))
+            })
+            .unwrap()
+            .text
+            .clone()
+    };
+    let changed = pick("第50章 ");
+    let deleted = pick("第80章 ");
+    let start = text.find("[(第3章").unwrap();
+    let end = text.find("[(第4章").unwrap();
+    let mut edited = format!(
+        "新插进来的一段，原书里没有。\n\n{}{}",
+        &text[..start],
+        &text[end..]
+    );
+    edited.push_str(&format!("\n{}", &text[start..end]));
+    let edited = edited
+        .replacen(&changed, &format!("{changed}（改了一个字）"), 1)
+        .replacen(&deleted, "", 1);
+    let after =
+        engine_txt::from_bytes(edited.as_bytes(), Some("a.txt"), &Options::default()).unwrap();
+    let now: HashMap<&str, &str> = after
+        .units
+        .iter()
+        .map(|u| (u.key.as_str(), u.text.as_str()))
+        .collect();
+    let lost: Vec<&str> = web
+        .units
+        .iter()
+        .filter(|u| now.get(u.key.as_str()) != Some(&u.text.as_str()))
+        .map(|u| u.text.as_str())
+        .collect();
+    // 只有改了的、删了的两段对不上；重复的字（「(本章完)」这类）后缀会挪，也数进来看
+    let repeats = lost
+        .iter()
+        .filter(|t| web.units.iter().filter(|u| u.text == **t).count() > 1)
+        .count();
+    eprintln!(
+        "《红楼梦》网上版 {} 段：改一段、插一段、删一段、挪一回之后，编号对不上的 {} 段（其中重复的字 {} 段）",
+        web.units.len(),
+        lost.len(),
+        repeats
+    );
+    assert!(lost.iter().any(|t| *t == changed) && lost.iter().any(|t| *t == deleted));
+    assert_eq!(lost.len() - repeats, 2, "{:?}", &lost[..lost.len().min(5)]);
+
+    // 撞号：同一个编号（去掉 -2 这类后缀）对着不同的字
+    let mut files = vec![];
+    walk(&root, &mut files);
+    let (mut docs, mut units, mut clashes) = (0, 0, vec![]);
+    for f in &files {
+        let Ok(d) = engine_txt::open(f, &Options::default()) else {
+            continue;
+        };
+        let mut by: HashMap<&str, HashSet<String>> = HashMap::new();
+        for u in &d.units {
+            let base = u.key.split('-').next().unwrap();
+            by.entry(base)
+                .or_default()
+                .insert(engine_core::stable_id::normalized(&u.text));
+        }
+        for (k, texts) in by {
+            if texts.len() > 1 {
+                clashes.push(format!("{}：{k}", f.display()));
+            }
+        }
+        let unique: HashSet<&str> = d.units.iter().map(|u| u.key.as_str()).collect();
+        assert_eq!(unique.len(), d.units.len(), "{} 的编号重了", f.display());
+        docs += 1;
+        units += d.units.len();
+    }
+    eprintln!(
+        "稳定编号：{docs} 份、{units} 个单元，撞号 {} 处 {clashes:?}",
+        clashes.len()
+    );
+    assert!(clashes.len() <= 1, "{clashes:?}");
+}
+
 /// 确定的伪随机数（不引依赖）。
 struct Lcg(u64);
 impl Lcg {

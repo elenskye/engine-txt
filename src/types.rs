@@ -179,6 +179,9 @@ pub struct Unit {
     pub links: Vec<Link>,
     /// EPUB 的 HTML 线索（App 判断正文、旁注、注释用）；别的格式是 `None`。
     pub html: Option<HtmlHints>,
+    /// 段落的稳定编号：按这个单元自己的字算的 8 个字母数字（engine-core 的 `stable_id`），
+    /// 文件别处改了、重读以后不变；一份文件里同样的字照先后加 `-2`、`-3`。`open`、`from_bytes` 读完填上。
+    pub key: String,
 }
 
 impl Unit {
@@ -194,6 +197,7 @@ impl Unit {
             noterefs: vec![],
             links: vec![],
             html: None,
+            key: String::new(),
         }
     }
 

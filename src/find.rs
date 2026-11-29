@@ -15,6 +15,17 @@ pub fn find(
     span: Option<&Span>,
     cancel: &Cancel,
 ) -> Result<Found<Loc>, Error> {
+    find_by(doc, query, span, cancel, |_, loc| loc)
+}
+
+/// 同 [`find`]，命中的位置由 `at(单元, 收窄后的位置)` 给（工具要连着单元的稳定编号交回）。
+pub(crate) fn find_by<L>(
+    doc: &Document,
+    query: &Query,
+    span: Option<&Span>,
+    cancel: &Cancel,
+    at: impl Fn(&crate::Unit, Loc) -> L,
+) -> Result<Found<L>, Error> {
     let mut finder = Finder::new(query);
     for (n, (i, text, offset)) in doc.scoped(span)?.into_iter().enumerate() {
         if n % 256 == 0 {
@@ -25,11 +36,11 @@ pub fn find(
         if doc.format == Format::Markdown && offset == 0 && text.len() == unit.text.len() {
             let plain = Plain::new(text);
             finder.scan(&plain.text, unit.source, |r| {
-                unit.locate(plain.raw(r, text))
+                at(unit, unit.locate(plain.raw(r, text)))
             });
         } else {
             finder.scan(text, unit.source, |r| {
-                unit.locate(r.start + offset..r.end + offset)
+                at(unit, unit.locate(r.start + offset..r.end + offset))
             });
         }
     }

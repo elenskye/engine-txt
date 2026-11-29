@@ -313,3 +313,38 @@ fn epub_info_and_outline() {
     .unwrap();
     assert_eq!(f.data["total"], 0);
 }
+
+/// v0.3.3：段落的稳定编号只进 data（`txt_read` 的 `keys`、`txt_find` 每处的 `key`），不进给模型的文字。
+#[test]
+fn keys_ride_in_data_only() {
+    samples();
+    let doc =
+        engine_txt::open("samples/out/chapters.txt", &engine_txt::Options::default()).unwrap();
+    let want = &doc
+        .units
+        .iter()
+        .find(|u| u.text.contains("船往南边去了"))
+        .unwrap()
+        .key;
+    let out = call(
+        "txt_find",
+        json!({ "file": "samples/out/chapters.txt", "query": "船往南边去了" }),
+    )
+    .unwrap();
+    assert_eq!(out.data["hits"][0]["key"], json!(want));
+    assert!(!out.text.contains(want.as_str()));
+    let out = call(
+        "txt_read",
+        json!({ "file": "samples/out/chapters.txt", "section": "第3回" }),
+    )
+    .unwrap();
+    let keys: Vec<&str> = out.data["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[1], want);
+    assert!(!out.text.contains(want.as_str()));
+}

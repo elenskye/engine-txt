@@ -531,6 +531,8 @@ fn txt_read(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
         "format": format_key(doc.format),
         "chars": e.chars,
         "units": { "start": e.units.start, "end": e.units.end },
+        // 读到的每个单元的稳定编号（按原文顺序；只进 data，不进给模型的文字）
+        "keys": doc.units[e.units.clone()].iter().map(|u| u.key.as_str()).collect::<Vec<_>>(),
         "more": next.is_some(),
         "text": e.text,
     });
@@ -550,7 +552,28 @@ fn txt_find(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
     let doc = load(args, ctx)?;
     let query: Query =
         serde_json::from_value(args.clone()).map_err(|_| ToolError::of("bad_args"))?;
-    let found = crate::find(&doc, &query, span.as_ref(), ctx.cancel).map_err(tool_error)?;
+    // 命中处连着单元的稳定编号（只进 data，不进给模型的文字）
+    let keyed = crate::find::find_by(&doc, &query, span.as_ref(), ctx.cancel, |u, loc| {
+        (loc, u.key.clone())
+    })
+    .map_err(tool_error)?;
+    let keys: Vec<String> = keyed.hits.iter().map(|h| h.location.1.clone()).collect();
+    let found = engine_core::find::Found {
+        hits: keyed
+            .hits
+            .into_iter()
+            .map(|h| engine_core::find::Hit {
+                location: h.location.0,
+                before: h.before,
+                matched: h.matched,
+                after: h.after,
+                how: h.how,
+                source: h.source,
+            })
+            .collect(),
+        total: keyed.total,
+        truncated: keyed.truncated,
+    };
     let mut text = match (found.total, found.hits.first().map(|h| h.how)) {
         (0, _) => "没有找到。换个说法、少几个词，或去掉范围再试。".to_string(),
         (total, Some(Match::Words)) => {
@@ -578,7 +601,12 @@ fn txt_find(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Ou
     if found.total > 0 {
         text += &format!("\n\n{DATA_NOTE}");
     }
-    let data = serde_json::to_value(&found).map_err(|_| ToolError::of("internal"))?;
+    let mut data = serde_json::to_value(&found).map_err(|_| ToolError::of("internal"))?;
+    if let Some(hits) = data["hits"].as_array_mut() {
+        for (h, k) in hits.iter_mut().zip(keys) {
+            h["key"] = json!(k);
+        }
+    }
     Ok(Output {
         text,
         data,

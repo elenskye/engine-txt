@@ -2,6 +2,23 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.3.3（2026-11-29）
+
+段落的稳定编号（`docs/design.md` §4，engine-core 设计稿 §11）。
+
+- `Unit::key`（新字段）：按这个单元自己的字算的 8 个字母数字，`open`、`from_bytes` 读完填上，所有格式都有。文件别处增、删、改、挪，这一段的编号不变；空白、全角半角、编码、换行符不影响；一份文件之内不重（同样的字照先后加 `-2`、`-3`）。
+- 工具：`txt_read` 的 `data.keys`（读到的每个单元），`txt_find` 的 `data.hits[].key`；给模型的文字不变。
+- 钉 engine-core `v0.5.0`（`stable_id`）。
+
+### App 升级要改什么
+
+- 自己拼 `Unit { … }` 的要加上 `key`（一般用 `Unit::new`，读出来的都填好了）。
+- `Cargo.lock` 里的 engine-core 换成 v0.5.0（`cargo update -p engine-core`）。
+
+```toml
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.3" }
+```
+
 ## v0.3.2（2026-11-29）
 
 纯文本小说的章回目录（`docs/design.md` §3.1）。

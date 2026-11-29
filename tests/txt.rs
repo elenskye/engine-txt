@@ -359,3 +359,49 @@ fn chapter_outlines_in_samples() {
         );
     }
 }
+
+#[test]
+fn stable_keys_in_samples() {
+    use std::collections::HashSet;
+    let all = samples::generate();
+    // 每份读得出的样本，每个单元都有编号，一份之内不重
+    for s in &all {
+        let Ok(d) = read(s) else { continue };
+        let keys: HashSet<&str> = d.units.iter().map(|u| u.key.as_str()).collect();
+        assert_eq!(keys.len(), d.units.len(), "{} 的编号重了", s.name);
+        assert!(d.units.iter().all(|u| u.key.len() >= 8), "{}", s.name);
+    }
+    let get = |name: &str| read(all.iter().find(|s| s.name == name).unwrap()).unwrap();
+    let keys = |d: &engine_txt::Document| d.units.iter().map(|u| u.key.clone()).collect::<Vec<_>>();
+    // 换编码、换行，编号一样
+    let utf8 = get("utf8.txt");
+    for name in ["gbk.txt", "utf16le-bom.txt", "utf16be.txt", "gb18030.txt"] {
+        let d = get(name);
+        if d.units.len() == utf8.units.len() {
+            assert_eq!(keys(&d), keys(&utf8), "{name}");
+        }
+    }
+    assert_eq!(keys(&get("crlf.txt")), keys(&get("cr.txt")));
+    let lf =
+        engine_txt::from_bytes(samples::EN.as_bytes(), Some("a.txt"), &Options::default()).unwrap();
+    assert_eq!(keys(&get("crlf.txt")), keys(&lf));
+    // 前面插一段、改一段，没动的段编号不变
+    let text = samples::CHAPTERS_ZH;
+    let edited = text
+        .replace(
+            "　　镇上的人都说，这条河比镇子老。",
+            "　　新插的一段。\n\n　　镇上的人都说，这条河比镇子老。",
+        )
+        .replace("老李在桥头卖茶", "老李在桥头卖凉茶");
+    let a = engine_txt::from_bytes(text.as_bytes(), Some("a.txt"), &Options::default()).unwrap();
+    let b = engine_txt::from_bytes(edited.as_bytes(), Some("a.txt"), &Options::default()).unwrap();
+    let kb: HashSet<&str> = b.units.iter().map(|u| u.key.as_str()).collect();
+    let moved: Vec<&str> = a
+        .units
+        .iter()
+        .filter(|u| !kb.contains(u.key.as_str()))
+        .map(|u| u.text.as_str())
+        .collect();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(moved[0].contains("卖茶"));
+}

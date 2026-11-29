@@ -62,6 +62,7 @@ pub struct Unit {
     pub noterefs: Vec<NoteRef>,  // EPUB 注释引用 { at, marker, target: "文件#id" }（不进正文）
     pub links: Vec<Link>,        // Markdown 的 { at, kind: Wiki | Embed | Link | Image, target, text }（§3.7）
     pub html: Option<HtmlHints>, // EPUB 才有，照 Pith 的 Block：{ tag, ancestors, semantics, emphatic }
+    pub key: String,             // 段落的稳定编号（v0.3.3）：engine-core `stable_id` 按这个单元的 text 算，8 个字母数字，重复的加 -2、-3
 }
 unit.locate(byte_range) -> Loc;  // find 命中后收窄位置：行号按前面的换行数推，EPUB 页码取前面最近的分页点
 
@@ -208,6 +209,7 @@ pub enum Loc {                   // 序列化带 "kind"；label() 是给模型�
 | EPUB | `Epub { spine, file, chapter, paragraph, page }` | 第二章，第 14 段，第 110 页 | `file` + 最近的 id |
 | 字幕 | `Cue { index, start_ms, end_ms }` | #12 00:12:03,400 → 00:12:06,100 | 时间点 |
 
+- **段落的稳定编号**（`Unit::key`，v0.3.3，engine-core 设计稿 §11）：`open`、`from_bytes` 读完给每个单元按它自己的 `text` 算（Markdown 是原文、带记号；EPUB 只有分页点的空块也有）。文件别处增、删、改、挪，这一段的编号不变；这一段的字改了，编号就变，App 按内容再找。空白（换行、段首缩进、全角空格）、全角半角、编码、换行符不影响；一份文件之内不重。工具只在 `data` 里交（`txt_read` 的 `keys`、`txt_find` 每处的 `key`），不进给模型的文字、不多占 token。核对：《红楼梦》网上版改一段、插一段、删一段、挪一回后，3211 段里只有改了、删了的两段对不上；179 份真实文件、61,666 个单元没有撞号。
 - `txt_find` 照 engine-core §5：查询和单元都归一化后比，先整句、找不到再按词（几个词在同一个单元里），交回原样的前后文。
 - 范围参数先挑单元再找：`lines`、`section`、`cues`、`time`、`pages`，EPUB 接着读的 `from`。
 
