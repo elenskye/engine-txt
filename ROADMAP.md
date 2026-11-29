@@ -2,7 +2,7 @@
 
 现在：**v0.3.3 完成**（tag `v0.3.3`，2026-11-29）。下一步 **v0.4.0** 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
-分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。云端 Claude 不做本引擎。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
+分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
 ## 版本表
 
