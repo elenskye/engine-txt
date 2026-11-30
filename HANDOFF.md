@@ -42,8 +42,8 @@ v0.3.3 已发。下一步 **v0.4.0：接 Pith，并进 Pith 1.3.0**（和 engine
    ```
 
 2. **验收**（不挡开发）：`ROADMAP.md`「用户验收清单」。
-3. **开 Pith 1.3.0 时**提醒 Pith 的会话，先改它计划里「engine-txt 不等，先写独立的 crate」那三处：`ROADMAP.md`、`docs/requirements.md` 第 58 行、`docs/decisions/0034` 第 64 行。
+3. Pith 1.3.0 的计划定了（2026-11-30，Pith `docs/decisions/0044`；Pith 计划里「engine-txt 不等」的三处已改）：站主说「开工」后由 Pith 的会话照那份做，引擎补的四样写在本仓库 `ROADMAP.md`「v0.4.0」。
 
 ## 下一轮
 
-v0.4.0 接 Pith（Pith 1.3.0「进知识库的路」，和 engine-web 同一版）：在 Pith 的仓库开，先照它的规矩问程度、写 Phase 计划；Pith 的会话先改它计划里的那三处。做法见 `ROADMAP.md`「v0.4.0」。
+v0.4.0 接 Pith（Pith 1.3.0「进知识库的路」，和 engine-web 同一版）：计划在 Pith `docs/decisions/0044`（2026-11-30 定；不做 Obsidian 写法，加 EPUB 的图），在 Pith 的会话里做。引擎这边：第 3 期切块，第 4 期注释配对、页码跨度、书号、EPUB 的图，第 4 期收尾打 tag。做法见 `ROADMAP.md`「v0.4.0」。

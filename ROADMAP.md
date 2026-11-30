@@ -14,7 +14,7 @@
 | v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
 | v0.3.2 | txt 小说的章回目录 | engine-txt | 完成（tag `v0.3.2`） |
 | v0.3.3 | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 完成（tag `v0.3.3`；engine-core tag `v0.5.0`） |
-| **v0.4.0** | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、Obsidian 写法、注释配对和页码跨度、书的全部标识 | Pith 为主，引擎补接口 | 大纲 |
+| **v0.4.0** | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、注释配对和页码跨度、书的全部标识、EPUB 的图 | Pith 为主，引擎补接口 | 计划定了（Pith `decisions/0044`） |
 | v0.5.0 | 接 Pomelo（排在 Pomelo 接 engine-web 之后） | 同上 | 大纲 |
 | v0.6.0 | 接 Peck（排在 Peck 接 engine-web 之后）；引擎补照原编码写回、正则 | 同上 | 大纲 |
 | v1.0.0 | 完成体：冻结接口和工具清单，三家钉 v1.0.0 回归 | 全部 | 大纲 |
@@ -22,7 +22,7 @@
 - v0.3.2、v0.3.3 是站主定的补丁号：不分 Phase，做完就发。
 - App 那边每次接入是它自己的一个版本，程度到时问站主；同一个 App 一次只接一个引擎，两个刚好同时要接就并进同一版（Pith 1.3.0 就是）。
 - Pomelo、Peck 谁先轮到谁先接，版本号照实际的先后排。
-- 不排的候选：缓存（同一份文件反复调用不重读，影响小）、MOBI / AZW3 / FB2、EPUB 的插图和封面。有人要再说。
+- 不排的候选：缓存（同一份文件反复调用不重读，影响小）、MOBI / AZW3 / FB2、EPUB 的封面、Obsidian 写法。有人要再说（EPUB 的插图进了 v0.4.0）。
 
 ## v0.3.2 txt 章回目录（补丁，完成）
 
@@ -76,25 +76,21 @@
 
 ## v0.4.0 接 Pith（Pith 1.3.0「进知识库的路」，和 engine-web 同一版）
 
-Pith 不再先自己写独立的 crate、以后再搬。Phase 计划写在 Pith 的 `ROADMAP.md`，程度照 Pith 的规矩。
+Pith 不再先自己写独立的 crate、以后再搬。Phase 计划在 Pith 的 `docs/decisions/0044`（站主 2026-11-30 定范围，看那一份就够），程度照 Pith 的规矩；Pith 计划里「engine-txt 不等」的三处已改。
 
-- **Pith 那边先改计划**：开工时 Pith 的会话先改它自己的三处（站主定，`decisions/0010`）：
-  - `ROADMAP.md`「engine-excel、engine-txt 不等」那句；
-  - `docs/requirements.md` 第 58 行；
-  - `docs/decisions/0034` 第 64 行。
+- **站主定的范围**（2026-11-30）：本机的文件和文件夹一次性导入（再导一次更新同一份）；txt、Markdown、RTF、本机 HTML、字幕、EPUB 都收；知识库收图片（图片文件，和材料里带的图）。**不做 Flomo、Obsidian 专门的导入**，Markdown 照常收，`[[链接]]` 当普通字。
 - **换掉的**：
   - `research/content.rs` 读 txt 的解码（Big5 不再乱码）；
-  - `agent/extract.rs` 对话附件里的 txt、Markdown（不再一律当 UTF-8）；
-  - concept-engine 的 `epub`、`markup`：用现成的对照程序逐块对出不变，再删；
-  - 知识库按空行切块，换成引擎的切块。
-- **新加的**：
-  - 本机的文本文件夹、Obsidian 的 Markdown 种进知识库；
-  - Flomo 的官方导出好像是 HTML，接入时核对，是的话走 engine-web。
-- **留在 Pith 的**：段落角色、Glasgow 段落号、中英对齐。
-- **引擎补的**（跟着这一版发）：
-  - 切块：`Document::chunks(最多几字)`，每块带起止位置，块多大由 App 定；
-  - Obsidian 写法：`%%注释%%`、`^块编号`、`[[笔记#小标题]]`、`[[笔记#^块]]`，front matter 里的 `tags`、`aliases` 列表；
-  - 注释配对、页码跨度（「110–111」）、书的全部标识（ISBN），Pith 的 `text.rs` 就能少一截。
+  - `agent/extract.rs` 排版的规范文件里的 txt、Markdown（不再一律当 UTF-8）；
+  - concept-engine 的 `epub`、`markup`：用现成的对照程序逐块对出不变，再删（Pith 第 4 期）；
+  - 知识库按空行切块，换成引擎的切块（新材料和改了正文的材料）。
+- **新加的**：本机文件、文件夹种进知识库，块记单元的 `key` 和位置；Pith 的模型拿到 `txt_info`、`txt_outline`、`txt_read`、`txt_find`（只放行知识库里的本机文件）。
+- **留在 Pith 的**：段落角色、Glasgow 段落号、中英对齐；Word 先用 Pith 的 docx-engine（以后 engine-word 整块换）。
+- **引擎补的**（跟着这一版发，Pith 第 4 期收尾打 tag `v0.4.0`）：
+  - 切块：`Document::chunks(最多几字)`，每块带起止单元和位置，块多大由 App 定（Pith 第 3 期）；
+  - 注释配对、页码跨度（「110–111」）、书的全部标识（ISBN），Pith 的 `text.rs` 就能少一截（第 4 期）；
+  - EPUB 的图：每个单元带它的图（路径、说明），按路径取图的字节（第 4 期；原来是「不排的候选」）。
+- **不做了**：Obsidian 写法（`%%注释%%`、`^块编号`、`[[笔记#^块]]`、front matter 的 `aliases`），站主不要 Obsidian 专门的导入；以后有人要再说。
 
 ## v0.5.0 接 Pomelo（排在 Pomelo 接 engine-web 之后）
 
