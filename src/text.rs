@@ -215,7 +215,7 @@ fn split_line(units: &mut Vec<Unit>, line: &str, line_no: u32) {
 }
 
 /// 最后一个句末之后的字节位置：句末标点（和紧跟着的引号、括号、空白）之后。英文句号要后面跟空白才算。
-fn last_sentence_end(s: &str) -> Option<usize> {
+pub(crate) fn last_sentence_end(s: &str) -> Option<usize> {
     const ENDS: &[char] = &['。', '！', '？', '；', '…', '!', '?', ';'];
     const CLOSERS: &[char] = &['”', '’', '」', '』', '）', ')', '】', '》', '"', '\''];
     let chars: Vec<(usize, char)> = s.char_indices().collect();

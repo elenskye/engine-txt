@@ -13,6 +13,7 @@
 //! ```
 
 mod chapters;
+mod chunks;
 mod detect;
 mod encoding;
 mod epub;
@@ -36,6 +37,7 @@ pub mod samples;
 
 use std::path::Path;
 
+pub use chunks::Chunk;
 pub use detect::detect;
 pub use encoding::{Decoded, decode};
 /// 取消和文字来源用 engine-core 的（`decisions/0002`）。
@@ -120,7 +122,7 @@ mod tests {
 
     #[test]
     fn version_matches_manifest() {
-        assert_eq!(VERSION, "0.3.3");
+        assert_eq!(VERSION, "0.4.0");
     }
 
     #[test]

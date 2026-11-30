@@ -1,6 +1,6 @@
 [package]
 name = "engine-txt"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Peck、Pith、Pomelo 共用的纯文本引擎：txt、Markdown、EPUB、RTF、字幕"
@@ -65,4 +65,8 @@ required-features = ["samples"]
 
 [[test]]
 name = "pomelo"
+required-features = ["samples"]
+
+[[test]]
+name = "chunks"
 required-features = ["samples"]
