@@ -2,6 +2,26 @@
 
 每个发出去的版本（tag `v<版本>`）：公共接口和工具清单的变化、App 升级要改什么。
 
+## v0.4.0（2026-11-30）
+
+接 Pith（Pith 1.3.0「进知识库的路」第 3、4 期，计划在 Pith 的 `docs/decisions/0044`）。都是加的。
+
+- **切块** `Document::chunks(最多几字) -> Vec<Chunk>`：单元按原文顺序拼成不超过 N 字（不算空白）的块；标题开一块（标题在块的开头），换一节（标题路径、EPUB 的章）也开一块；一个单元太长在句末切几截。`Chunk` 带起止单元（`units`，切开的另有 `part`）、拼好的字、`chars`、起止两点的位置（`start`、`end`）、`label()`、稳定编号 `key`（块里第一个有字的单元的 `key`，切开的第 2 截起加 `~2`）。
+- `Meta::identifiers`：书的全部标识（EPUB 的每个 `dc:identifier`，原样、按出现顺序）。`identifier` 照旧是 `unique-identifier` 指的那一个。
+- `Unit::page_span()`：这个单元占了哪几页（「110」「110–111」）。
+- `Document::note_target(&NoteRef)`：注释引用指的是哪个单元（id 在空块上时往后取第一个有字的）。
+- `Unit::images: Vec<ImageRef>`（`at`、`src` 压缩包里的完整路径、`alt`）：EPUB 的图；只有图的空块，图记在下一个单元的开头（常是图注），正文末尾的记在最后一个单元末尾；很短的 alt 照旧当字。`epub_entry(压缩包, 路径)` 取图的字节（大小写对不上不分大小写再找）。
+- 和 Pith 的对照照旧逐块一致；对照测试多比了全部标识。
+
+### App 升级要改什么
+
+- 自己拼 `Unit { … }`、`Meta { … }` 的要加上 `images`、`identifiers`（一般用 `Unit::new`、`..Meta::default()`）。
+- 别的不用改。Pith 用 `chunks` 给知识库切块、`images` 和 `epub_entry` 收书里的插图，概念研究读 EPUB 换成本引擎（Pith concept-engine 的 `epub`、`markup` 删了）。
+
+```toml
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.4.0" }
+```
+
 ## v0.3.3（2026-11-29）
 
 段落的稳定编号（`docs/design.md` §4，engine-core 设计稿 §11）。

@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.3.3 完成**（tag `v0.3.3`，2026-11-29）。下一步 **v0.4.0** 起逐个接 App：Pith（并进 Pith 1.3.0）→ Pomelo → Peck（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
+现在：**v0.4.0 完成**（tag `v0.4.0`，2026-11-30，接 Pith 1.3.0）。下一步接 Pomelo（v0.5.0）→ Peck（v0.6.0）（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 
@@ -14,7 +14,7 @@
 | v0.3.1 | 整理文档；和别家 Harness、三家 App 比文字能力（`docs/txt-capabilities.md`） | engine-txt | 完成（tag `v0.3.1`） |
 | v0.3.2 | txt 小说的章回目录 | engine-txt | 完成（tag `v0.3.2`） |
 | v0.3.3 | 段落的稳定编号（算法放进 engine-core v0.5.0） | engine-core、engine-txt | 完成（tag `v0.3.3`；engine-core tag `v0.5.0`） |
-| **v0.4.0** | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、注释配对和页码跨度、书的全部标识、EPUB 的图 | Pith 为主，引擎补接口 | 计划定了（Pith `decisions/0044`） |
+| v0.4.0 | 接 Pith（Pith 1.3.0，和 engine-web 同一版）；引擎补切块、注释配对和页码跨度、书的全部标识、EPUB 的图 | Pith 为主，引擎补接口 | 完成（tag `v0.4.0`） |
 | v0.5.0 | 接 Pomelo（排在 Pomelo 接 engine-web 之后） | 同上 | 大纲 |
 | v0.6.0 | 接 Peck（排在 Peck 接 engine-web 之后）；引擎补照原编码写回、正则 | 同上 | 大纲 |
 | v1.0.0 | 完成体：冻结接口和工具清单，三家钉 v1.0.0 回归 | 全部 | 大纲 |
@@ -118,6 +118,7 @@ Pith 不再先自己写独立的 crate、以后再搬。Phase 计划在 Pith 的
 
 每版改了什么见 `CHANGELOG.md`，为什么这样做见 `docs/decisions/`，和三家旧实现的对照见 `docs/compare-*.md`。
 
+- **v0.4.0**（2026-11-30，跟着 Pith 1.3.0 第 3、4 期）：切块 `Document::chunks`（`d3c6cb1`），全部标识、页码跨度、注释配对、EPUB 的图和 `epub_entry`（`32702e2`）。Pith 的知识库用它切块、收书里的插图，概念研究读 EPUB 换成本引擎、删掉了 Pith concept-engine 的 `epub`、`markup`（换之前三份夹具、两本《国富论》和 `local/epub/` 的九本书解析出的文本逐段一样，只有一本书末尾指到只有封底图的目录项，旧读法多一个空单元）。
 - **v0.2.0**（2026-11-27，6 个 Phase）：骨架与样本 → txt 与编码 → Markdown 与字幕 → RTF 与转交 → 工具包与 find（钉 engine-core `v0.2.0`）→ 真实文件与收尾。
 - **v0.3.0**（2026-11-28，6 个 Phase，`decisions/0006`）：
   1. 类型与样本（`d0e481b`）；

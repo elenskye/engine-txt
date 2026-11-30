@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的纯文本引擎（Rust 库）：读 txt（猜编码，GBK、Big5 不乱码）、Markdown（Pomelo 见字如面的写法）、EPUB、RTF、字幕 srt / vtt，交回带位置的文字、目录和元数据，并提供统一的 `txt_find`。只读不写；本机的 HTML 文件交给 engine-web。
 
-> 现在是 **v0.3.3**（tag `v0.3.3`）。下一步 v0.4.0 起逐个接 App（先 Pith 1.3.0）。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
+> 现在是 **v0.4.0**（tag `v0.4.0`，接上了 Pith 1.3.0）。下一步接 Pomelo、Peck。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`，设计见 `docs/design.md`，能做到什么、还缺什么见 `docs/txt-capabilities.md`，接口变化见 `CHANGELOG.md`。
 
 ## 能做什么
 
@@ -38,7 +38,7 @@ cargo run --bin engine-txt -- call txt_find '{"file":"国富论.epub","query":"p
 
 ```toml
 [dependencies]
-engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.3.3" }
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.4.0" }
 ```
 
 升级改 tag，回退改回上一个 tag。要 Rust 1.88 以上。
