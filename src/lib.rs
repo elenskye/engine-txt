@@ -46,14 +46,14 @@ pub use engine_core::find::Source;
 pub use engine_core::find::{Found, Hit, Match, Query};
 pub use engine_core::{Cancel, Cancelled};
 /// 压缩包里一个文件解压后最多多大。
-pub use epub::ENTRY_MAX;
+pub use epub::{ENTRY_MAX, epub_entry};
 pub use error::{Error, OtherFormat};
 pub use find::find;
 pub use loc::{Loc, timestamp};
 pub use read::{Excerpt, READ_CHARS, READ_CHARS_MAX, Span};
 pub use types::{
     Anchor, CalloutKind, DEFAULT_MAX_BYTES, DetectedBy, Document, Encoding, Field, Format,
-    FrontMatter, HtmlHints, Link, LinkKind, Meta, Newline, NoteRef, Options, OutlineItem,
+    FrontMatter, HtmlHints, ImageRef, Link, LinkKind, Meta, Newline, NoteRef, Options, OutlineItem,
     PageBreak, PageSource, Unit, UnitKind,
 };
 

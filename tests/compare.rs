@@ -141,6 +141,13 @@ fn compare(pith: &Value, doc: &Document, t: &mut Tally) {
         ),
         other => t.diff("meta", format!("标识：Pith {ids:?}，引擎 {other:?}")),
     }
+    // v0.4.0：全部标识和 Pith 存的一样（`identifier` 只是其中 unique-identifier 指的那一个）
+    if m.identifiers != ids {
+        t.diff(
+            "meta",
+            format!("全部标识：Pith {ids:?}，引擎 {:?}", m.identifiers),
+        );
+    }
     if s(&pith["page_source"]) != source_name(m.page_source) {
         t.diff(
             "page-source",

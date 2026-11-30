@@ -72,6 +72,22 @@ impl Document {
     pub fn chars(&self) -> usize {
         self.units.iter().map(Unit::chars).sum()
     }
+
+    /// 注释引用指的是哪个单元（EPUB，v0.4.0）：`target` 里那份正文、带那个 id 的单元；它没有字（id 记在空块上）就取同一份正文里
+    /// 后面第一个有字的。没有指向、找不到是 `None`。
+    pub fn note_target(&self, r: &NoteRef) -> Option<usize> {
+        let (file, id) = r.target.split_once('#')?;
+        let in_file = |u: &Unit| matches!(&u.loc, Loc::Epub { file: f, .. } if f == file);
+        let at = self
+            .units
+            .iter()
+            .position(|u| in_file(u) && u.ids.iter().any(|a| a.id == id))?;
+        self.units[at..]
+            .iter()
+            .take_while(|u| in_file(u))
+            .position(|u| u.chars() > 0)
+            .map(|p| at + p)
+    }
 }
 
 /// 元数据。没有的项是 `None` 或空。
@@ -83,6 +99,9 @@ pub struct Meta {
     pub publisher: Option<String>,
     pub date: Option<String>,
     pub identifier: Option<String>,
+    /// 书的全部标识（EPUB：OPF 里每个 `dc:identifier` 原样、按出现的顺序，ISBN、UUID、豆瓣号都在这里，v0.4.0）。
+    /// `identifier` 是 `unique-identifier` 指的那一个。别的格式是空的。
+    pub identifiers: Vec<String>,
     /// 文字的编码；EPUB、RTF 是 `None`（容器或系统自己管）。
     pub encoding: Option<Encoding>,
     /// 原文用的换行；没有换行是 `None`。读出来的文字一律统一成 `\n`。
@@ -182,6 +201,21 @@ pub struct Unit {
     /// 段落的稳定编号：按这个单元自己的字算的 8 个字母数字（engine-core 的 `stable_id`），
     /// 文件别处改了、重读以后不变；一份文件里同样的字照先后加 `-2`、`-3`。`open`、`from_bytes` 读完填上。
     pub key: String,
+    /// EPUB 的图（`<img>`，v0.4.0）：在 `text` 里的位置、压缩包里的路径、`alt`。只有图、没有字的块，图记在下一个单元的开头
+    /// （常是图注）；一份正文末尾的记在最后一个单元的末尾。取图的字节用 [`crate::epub_entry`]。别的格式是空的
+    /// （Markdown 的图在 `links` 里）。
+    pub images: Vec<ImageRef>,
+}
+
+/// 单元里的一张图（v0.4.0）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImageRef {
+    /// 在 `text` 里的字节位置。
+    pub at: usize,
+    /// 压缩包里的完整路径（照正文文件补全了相对路径）。
+    pub src: String,
+    /// `alt` 原样（去掉首尾空白），没写是空的。
+    pub alt: String,
 }
 
 impl Unit {
@@ -198,12 +232,34 @@ impl Unit {
             links: vec![],
             html: None,
             key: String::new(),
+            images: vec![],
         }
     }
 
     /// 不算空白的字数。
     pub fn chars(&self) -> usize {
         self.text.chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    /// 这个单元占了哪几页（EPUB 的页码表，v0.4.0）：开头所在的页到段内最后一个分页点，「110」「110–111」；没有页码是 `None`。
+    pub fn page_span(&self) -> Option<String> {
+        let start = match &self.loc {
+            Loc::Epub { page, .. } => page.clone(),
+            _ => None,
+        }
+        .or_else(|| {
+            self.breaks
+                .first()
+                .filter(|b| b.at == 0)
+                .map(|b| b.page.clone())
+        });
+        let end = self.breaks.last().map(|b| b.page.clone());
+        match (start, end) {
+            (Some(a), Some(b)) if a != b => Some(format!("{a}–{b}")),
+            (Some(a), _) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 
     /// 单元文字里一个字节区间的位置（txt 精确到行，EPUB 的页码按区间前最近的分页点）。

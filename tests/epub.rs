@@ -952,3 +952,113 @@ fn drm_in_its_several_shapes() {
     assert!(d.units.iter().any(|u| u.text.contains("照样能读")));
     assert!(d.meta.warnings.is_empty(), "{:?}", d.meta.warnings);
 }
+
+/// v0.4.0：一本有图、有几个标识、有注释、段落跨页的小书。
+fn pictured() -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opt = zip::write::SimpleFileOptions::default();
+    let mut file = |name: &str, body: &[u8]| {
+        w.start_file(name, opt).unwrap();
+        w.write_all(body).unwrap();
+    };
+    file(
+        "META-INF/container.xml",
+        br#"<container><rootfiles><rootfile full-path="OEBPS/c.opf"/></rootfiles></container>"#,
+    );
+    file(
+        "OEBPS/c.opf",
+        r#"<package unique-identifier="uid"><metadata><dc:title>图</dc:title><dc:identifier id="uid">urn:uuid:1234</dc:identifier><dc:identifier>9787224094282</dc:identifier></metadata>
+           <manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/><item id="n" href="text/notes.xhtml" media-type="application/xhtml+xml"/><item id="p" href="img/pin.png" media-type="image/png"/></manifest>
+           <spine><itemref idref="a"/><itemref idref="n"/></spine></package>"#
+            .as_bytes(),
+    );
+    file(
+        "OEBPS/text/a.xhtml",
+        r#"<html><body>
+           <p>别针工厂<a epub:type="noteref" href="notes.xhtml#n1">1</a>分十八道工序，<span epub:type="pagebreak" title="12"/>十个人一天四万八千枚。</p>
+           <div><img src="../img/pin.png" alt="别针工厂的示意图"/></div>
+           <p class="caption">图 1 别针工厂</p>
+           <p>行内的<img src="../img/Pin.PNG" alt="※"/>小图。</p>
+           </body></html>"#
+            .as_bytes(),
+    );
+    file("OEBPS/text/notes.xhtml", r#"<html><body><aside id="n1" epub:type="footnote"><p>1. 见第一章。</p></aside></body></html>"#.as_bytes());
+    file("OEBPS/img/pin.png", b"\x89PNG fake bytes");
+    w.finish().unwrap().into_inner()
+}
+
+#[test]
+fn pictures_identifiers_page_spans_and_note_targets() {
+    let bytes = pictured();
+    let d = engine_txt::from_bytes(&bytes, Some("图.epub"), &Options::default()).unwrap();
+    // 全部标识：unique-identifier 指的那个，和别的（ISBN）
+    assert_eq!(d.meta.identifier.as_deref(), Some("urn:uuid:1234"));
+    assert_eq!(d.meta.identifiers, ["urn:uuid:1234", "9787224094282"]);
+    // 段落跨页
+    let first = &d.units[0];
+    assert_eq!(
+        first.page_span().as_deref(),
+        Some("12"),
+        "{:?} {:?}",
+        first.loc,
+        first.breaks
+    );
+    // 只有图的块：图记在下一块（图注）的开头；行内的图记在那个位置，很短的 alt 照旧当字
+    let caption = d.units.iter().find(|u| u.text.starts_with("图 1")).unwrap();
+    assert_eq!(caption.images.len(), 1);
+    assert_eq!(
+        (
+            caption.images[0].at,
+            caption.images[0].src.as_str(),
+            caption.images[0].alt.as_str()
+        ),
+        (0, "OEBPS/img/pin.png", "别针工厂的示意图")
+    );
+    let inline = d
+        .units
+        .iter()
+        .find(|u| u.text.starts_with("行内的"))
+        .unwrap();
+    assert_eq!(inline.text, "行内的※小图。");
+    assert_eq!(
+        (inline.images[0].at, inline.images[0].src.as_str()),
+        ("行内的".len(), "OEBPS/img/Pin.PNG")
+    );
+    // 按路径取图的字节，大小写对不上也找得到；没有的报找不到
+    assert_eq!(
+        engine_txt::epub_entry(&bytes, "OEBPS/img/pin.png").unwrap(),
+        b"\x89PNG fake bytes"
+    );
+    assert_eq!(
+        engine_txt::epub_entry(&bytes, &inline.images[0].src).unwrap(),
+        b"\x89PNG fake bytes"
+    );
+    assert!(engine_txt::epub_entry(&bytes, "OEBPS/img/none.png").is_err());
+    // 注释配对：引用指的是注释那一段（id 记在 aside 上、落在空块时往后取有字的）
+    let r = &first.noterefs[0];
+    let to = d.note_target(r).expect("找得到注释");
+    assert_eq!(d.units[to].text, "1. 见第一章。");
+    assert_eq!(
+        d.note_target(&engine_txt::NoteRef {
+            at: 0,
+            marker: "9".into(),
+            target: "OEBPS/text/notes.xhtml#none".into()
+        }),
+        None
+    );
+}
+
+#[test]
+fn page_spans_cover_breaks_inside_a_paragraph() {
+    let s = get("ncx-pagelist.epub");
+    let d = engine_txt::from_bytes(&s.bytes, Some(s.name), &Options::default()).unwrap();
+    let spanning = d
+        .units
+        .iter()
+        .find(|u| u.breaks.iter().any(|b| b.at > 0))
+        .expect("样本里有段中间的分页");
+    let span = spanning.page_span().unwrap();
+    assert!(span.contains('–'), "{span}");
+    assert!(span.ends_with(&spanning.breaks.last().unwrap().page));
+}

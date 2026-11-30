@@ -19,7 +19,7 @@ use encoding_rs::Encoding as Enc;
 
 use crate::markup::{self, Element, Node};
 use crate::{
-    Anchor, Document, Error, Format, HtmlHints, Loc, Meta, NoteRef, Options, OutlineItem,
+    Anchor, Document, Error, Format, HtmlHints, ImageRef, Loc, Meta, NoteRef, Options, OutlineItem,
     PageBreak, PageSource, Unit, UnitKind,
 };
 
@@ -44,6 +44,21 @@ pub(crate) fn read(bytes: &[u8], opts: &Options) -> Result<Document, Error> {
         .collect();
     let book = Reader::new(Zipped { z }, names, opts).book()?;
     Ok(document(book, bytes.len() as u64))
+}
+
+/// 取 EPUB 里的一个文件（v0.4.0，图片这类）：`name` 是压缩包里的完整路径（[`crate::ImageRef::src`]），大小写对不上时不分大小写再找。
+/// 最多 [`ENTRY_MAX`] 字节。`epub` 是压缩包的字节。
+pub fn epub_entry(epub: &[u8], name: &str) -> Result<Vec<u8>, Error> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(epub)).map_err(|_| Error::Damaged)?;
+    let exact = z.index_for_name(name);
+    let index = exact
+        .or_else(|| {
+            z.file_names()
+                .position(|n| n.is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+        })
+        .ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
+    let f = z.by_index(index).map_err(|_| Error::Damaged)?;
+    limited(f, ENTRY_MAX)?.ok_or(Error::Damaged)
 }
 
 /// 文件夹是不是 EPUB（Apple Books 把导入的书存成文件夹，名字照旧以 `.epub` 结尾）。
@@ -604,6 +619,8 @@ struct Block {
     pages: Vec<(usize, String)>,
     /// 全是粗体或链接
     emphatic: bool,
+    /// 图：位置（按字节）、压缩包里的路径、alt
+    images: Vec<(usize, String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -847,6 +864,7 @@ struct Builder {
     ids: Vec<(String, usize)>,
     noterefs: Vec<RawNote>,
     pages: Vec<(usize, String)>,
+    images: Vec<(usize, String, String)>,
     /// 粗体或链接里的字数、全部字数（判断「全是粗体或链接」）
     emphatic_chars: usize,
     plain_chars: usize,
@@ -947,6 +965,9 @@ impl Builder {
         for (at, _) in &mut self.pages {
             *at = fix(*at);
         }
+        for (at, ..) in &mut self.images {
+            *at = fix(*at);
+        }
         let emphatic = self.plain_chars == 0 && self.emphatic_chars > 0;
         Block {
             tag: tag.to_string(),
@@ -957,6 +978,7 @@ impl Builder {
             noterefs: self.noterefs,
             pages: self.pages,
             emphatic,
+            images: self.images,
         }
     }
 }
@@ -969,6 +991,8 @@ struct Walker<'a> {
     loose: Vec<String>,
     loose_pages: Vec<String>,
     loose_ids: Vec<(String, usize)>,
+    /// 只有图的空块留下的图（路径、alt）：记在下一块的开头
+    loose_images: Vec<(String, String)>,
     /// 在 `pre` 里
     pre: usize,
 }
@@ -1179,6 +1203,9 @@ impl Walker<'_> {
         for p in self.loose_pages.drain(..) {
             b.pages.push((0, p));
         }
+        for (src, alt) in self.loose_images.drain(..) {
+            b.images.push((0, src, alt));
+        }
     }
 
     fn flush(&mut self, b: &mut Builder, tag: &str, ancestors: &[String], semantics: &[String]) {
@@ -1190,6 +1217,9 @@ impl Walker<'_> {
             }
             for (_, p) in done.pages {
                 self.loose_pages.push(p);
+            }
+            for (_, src, alt) in done.images {
+                self.loose_images.push((src, alt));
             }
             return;
         }
@@ -1212,6 +1242,16 @@ impl Walker<'_> {
             return;
         }
         if e.name == "img" {
+            // 图记下位置和路径（v0.4.0）；很短的 alt（「※」「图」这类）照旧当字
+            if let Some(src) = e
+                .attr("src")
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with("data:"))
+            {
+                let (path, _) = resolve(self.file, src);
+                b.images
+                    .push((b.at(), path, e.attr("alt").unwrap_or("").trim().to_string()));
+            }
             if let Some(alt) = e
                 .attr("alt")
                 .filter(|a| !a.trim().is_empty() && a.chars().count() <= 4)
@@ -1326,10 +1366,18 @@ fn extract(
         loose: Vec::new(),
         loose_pages: Vec::new(),
         loose_ids: Vec::new(),
+        loose_images: Vec::new(),
         pre: 0,
     };
     let body = root.find(&|e| e.name == "body").unwrap_or(root);
     w.walk(body, &mut Vec::new(), &mut Vec::new());
+    // 最后剩下的图（正文末尾只有图）：挂到最后一块的末尾；一块都没有就不收
+    if let Some(last) = w.blocks.last_mut() {
+        let end = last.text.len();
+        for (src, alt) in w.loose_images.drain(..) {
+            last.images.push((end, src, alt));
+        }
+    }
     // 最后剩下的 id 和分页（文件末尾的空锚点）：挂到最后一块的末尾
     if !w.loose.is_empty() || !w.loose_pages.is_empty() {
         let n = w.blocks.len();
@@ -1529,6 +1577,7 @@ fn document(book: Book, bytes: u64) -> Document {
         language: some(book.language),
         publisher: some(book.publisher),
         date: some(book.date),
+        identifiers: book.identifiers.clone(),
         identifier: book
             .identifier
             .or_else(|| book.identifiers.into_iter().next()),
@@ -1581,6 +1630,15 @@ fn unit(b: &Block, d: &Doc) -> Unit {
                 .as_ref()
                 .map(|(f, id)| format!("{f}#{id}"))
                 .unwrap_or_default(),
+        })
+        .collect();
+    u.images = b
+        .images
+        .iter()
+        .map(|(at, src, alt)| ImageRef {
+            at: *at,
+            src: src.clone(),
+            alt: alt.clone(),
         })
         .collect();
     u.html = Some(HtmlHints {
