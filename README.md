@@ -38,7 +38,7 @@ cargo run --bin engine-txt -- call txt_find '{"file":"国富论.epub","query":"p
 
 ```toml
 [dependencies]
-engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.4.0" }
+engine-txt = { git = "https://github.com/elenskye/engine-txt", tag = "v0.4.1" }
 ```
 
 升级改 tag，回退改回上一个 tag。要 Rust 1.88 以上。

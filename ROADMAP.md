@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.4.0 完成**（tag `v0.4.0`，2026-11-30，接 Pith 1.3.0）。下一步接 Pomelo（v0.5.0）→ Peck（v0.6.0）（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
+现在：**v0.4.1**（2026-12-01，tag `v0.4.1`）只改钉 engine-core `v0.5.1`（find 查询那头带横线时找不到），别的照旧。上一版：**v0.4.0 完成**（tag `v0.4.0`，2026-11-30，接 Pith 1.3.0）。下一步接 Pomelo（v0.5.0）→ Peck（v0.6.0）（站主 2026-11-29 定，`decisions/0010`；为什么这样排见 `docs/txt-capabilities.md`「四」）。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。1.0.0 = 引擎完成 + 用到它的 App（Pith、Pomelo、Peck）都接上并通过验收。
 

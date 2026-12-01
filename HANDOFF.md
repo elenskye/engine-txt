@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-30 · v0.4.0 发版（tag `v0.4.0`，接 Pith 1.3.0）· 本机 Claude Code（Pith 的会话，照总仓库 `decisions/0009`）
+更新于 2026-12-01。**v0.4.1**（tag `v0.4.1`，本机打的、等推）：只改钉 engine-core `v0.5.1`（find 查询那头带横线时找不到的 Bug，engine-word v0.4.0 收尾时发现，站主定当轮修、所有引擎和 App 改钉）；`./scripts/check.sh` 通过，接口和行为别的不变。下面是 v0.4.0 及以前的状态，照旧有效。
 
 > 准则（2026-12-01，总仓库 `docs/decisions/0017`，见 `CLAUDE.md`「二」「三」）：引擎的会话能直接改用到它的 App（Pith、Pomelo、Peck；直接、间接用到和正在接的都算），动之前必读 App 的 `CLAUDE.md`、照它的规矩做；App 没在做新版时改钉、改接口算补丁号，照 App 的规矩装正式版。改已有接口不用再先问，同一轮把用到它的引擎和 App 都改好（在 App 的会话里改照旧先问）。所有引用统一钉最新 tag，用法的差别写进文档。v1.0.0 只是完全体的标志，不冻结。
 
@@ -29,6 +29,12 @@ v0.4.0 已发（接 Pith 1.3.0 第 3、4 期；Pith 那边开发时用 `[patch]`
 - EPUB 的图只认 `<img>`（不认 SVG 里的 `<image>`、CSS 背景图）；只有图、在正文最前面又没有后面的块的，不收。
 
 ## 等站主
+
+- **push v0.4.1**（engine-core `v0.5.1` 已推；推了以后 Pith、Pomelo、Peck 才能换回钉 tag）：
+
+  ```bash
+  cd ~/Documents/GitHub/personal-engine-studio/engine-txt && git push origin main && git push origin v0.4.1
+  ```
 
 1. **push 本仓库**：`main` 和 tag `v0.4.0`（`v0.3.2`、`v0.3.3` 还没推的话一起推）。Pith 1.3.0 第 7 期装正式版前要改钉 `v0.4.0`，所以要在那之前推：
 
